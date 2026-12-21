@@ -1,4 +1,4 @@
-﻿Stethoscore 1.2.1 - Índice de Desempenho por médico (MIM@UF)
+﻿Stethoscore 1.3.0 - Índice de Desempenho por médico (MIM@UF)
 =============================================================
 
 OBTER O PROGRAMA
@@ -10,8 +10,8 @@ ATUALIZAÇÕES
 - Ao abrir, o programa verifica se há versão nova. Se houver, aparece o botão
   "Nova versão x.y.z" no topo: clique, "Atualizar agora", e o programa reinicia sozinho.
 - Também pode clicar em "Procurar atualizações" no canto inferior esquerdo.
-- Se o .exe estiver numa pasta partilhada e outra pessoa o tiver aberto, a atualização
-  pode falhar: feche-o nos outros computadores e tente outra vez.
+- Numa pasta partilhada, a app fecha-se, troca o ficheiro e volta a abrir. Se estiver aberta
+  noutro computador, feche-a lá primeiro.
 
 USAR NO COMPUTADOR DO TRABALHO
 1. Copie  Stethoscore.exe  para a pasta que quiser (ex.: Downloads\Stethoscore).
@@ -27,8 +27,19 @@ USAR NO COMPUTADOR DO TRABALHO
    Os internamentos evitáveis (365) são da unidade e vêm do P02.01.R01, do último mês
    com dados (chegam com meses de atraso); podem ser corrigidos à mão.
 
+EVOLUÇÃO
+- Com dois ou mais meses guardados aparece "Evolução do IDE" na visão geral e em cada médico,
+  com o que subiu e desceu desde o mês anterior.
+
+REGRAS DE UM ANO NOVO (limites, pesos e incentivos)
+- Definições -> Indicadores -> Regras do ano: escolha o ano, "Criar regras de AAAA", altere o que
+  mudou (e os Incentivos, no separador ao lado) e carregue em Guardar. Os outros anos não mudam.
+- Enquanto um ano não tiver regras próprias, a app usa as do ano anterior e avisa.
+
 ONDE FICAM OS DADOS
-- Ao lado do .exe é criada a pasta "Stethoscore - dados" (definições e meses já obtidos).
+- Ao lado do .exe é criada a pasta "Stethoscore - dados" (definições da USF e meses já obtidos).
+- O tema, o idioma, a pasta dos PDF e a password lembrada ficam só no computador de cada um
+  (%LOCALAPPDATA%\Stethoscore).
   Se algo falhar a obter dados, a subpasta "diagnostico" guarda páginas do portal para análise.
 - Ao exportar PDF escolhe o que incluir (visão geral e/ou médicos, um ficheiro ou um por médico)
   e o Windows pergunta onde guardar.

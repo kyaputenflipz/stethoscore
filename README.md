@@ -30,9 +30,11 @@ precisar de direitos de administrador.
 
 - **Cores por indicador**: esperado, aceitável ou fora do aceitável
 - **Visão geral da USF**: IDE médio, gráfico por médico e mapa de todos os indicadores
+- **Evolução mês a mês** da USF e de cada médico, com o que subiu e desceu
 - **Análise de cada médico**: pontos fortes, prioridades e o que fazer para melhorar
 - **Incentivos estimados** a partir do IDE médio da USF
 - **Atualizar automaticamente**: recua do mês atual até encontrar relatórios e pára quando nada mudou
+- **Regras por ano**: mudar os limites de um ano não altera os meses dos outros
 - **PDF** da USF e de cada médico
 - Português (pt-PT) e inglês, tema claro e escuro
 - **Atualiza-se sozinho** a partir das versões publicadas aqui
@@ -41,6 +43,10 @@ Não guarda nem trata dados de utentes. As credenciais do MIM@UF nunca fazem par
 
 <p align="center">
   <img src="docs/medico.png" alt="Página de um médico: IDE, dimensões, compensação e indicadores com cores" width="900">
+</p>
+
+<p align="center">
+  <img src="docs/evolucao.png" alt="Evolução do IDE da USF e de cada médico ao longo dos meses" width="900">
 </p>
 
 ## Descarregar e usar

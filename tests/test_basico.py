@@ -7,6 +7,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "stethoscore"))
 os.environ["STETHOSCORE_DATA"] = tempfile.mkdtemp()
+os.environ["STETHOSCORE_PREFS"] = tempfile.mkdtemp()
 
 import portal   # noqa: E402
 import updater  # noqa: E402
@@ -54,14 +55,64 @@ def test_default_indicators():
 
 
 def test_migrate_config():
-    cfg = {"config_version": 1, "indicators": [
+    cfg = {"config_version": 1, "incentives": {"medicos": 1}, "indicators": [
         {"codigo": "2020.435.01 FL", "manual": True}, {"codigo": "2013.275.01 FL", "manual": True},
         {"codigo": "2017.365.01 FL", "manual": True}]}
     assert app.migrate_config(cfg)
-    assert cfg["indicators"][0] == {"codigo": "2020.435.01 FX", "manual": False}
-    assert cfg["indicators"][1]["manual"] is False
-    assert cfg["indicators"][2]["manual"] is True
+    ind = cfg["rules"]["2026"]["indicators"]
+    assert ind[0] == {"codigo": "2020.435.01 FX", "manual": False}
+    assert ind[1]["manual"] is False
+    assert ind[2]["manual"] is True
+    assert cfg["rules"]["2026"]["incentives"] == {"medicos": 1}
+    assert "indicators" not in cfg
     assert not app.migrate_config(cfg)
+
+
+def test_shared_and_personal():
+    """Definições da 1.2.1 (tudo num ficheiro partilhado) → regras de 2026 + preferências pessoais."""
+    old = {"config_version": 2, "indicators": app.default_indicators(), "incentives": {"medicos": 3000, "enfermeiros": 1, "administrativos": 1},
+           "theme": "dark", "lang": "en", "pdf_dir": "/pasta/de/outra/pessoa", "saved_user": "usf",
+           "saved_pass": app.protect("segredo"), "admin_salt": "s", "admin_hash": "h", "name_overrides": {"JOAO": "João"}}
+    old["indicators"][0]["peso"] = 9
+    with open(app.CONFIG_FILE, "w", encoding="utf-8") as f:
+        json.dump(old, f)
+    app._prefs.clear()
+    prefs = app.load_prefs()
+    cfg = app.load_config()
+    assert cfg["rules"]["2026"]["indicators"][0]["peso"] == 9
+    assert cfg["rules"]["2026"]["incentives"]["medicos"] == 3000
+    assert cfg["admin_hash"] == "h" and cfg["name_overrides"] == {"JOAO": "João"}
+    assert prefs["theme"] == "dark" and prefs["lang"] == "en" and prefs["saved_user"] == "usf"
+    assert app.unprotect(prefs["saved_pass"]) == "segredo"
+    assert prefs["pdf_dir"] != "/pasta/de/outra/pessoa"
+    with open(app.CONFIG_FILE, encoding="utf-8") as f:
+        assert "saved_pass" not in json.load(f)          # a password saiu da pasta partilhada
+    app.save_prefs(theme="light")
+    with open(app.CONFIG_FILE, encoding="utf-8") as f:
+        assert json.load(f)["theme"] == "dark"           # mudar o tema não toca no ficheiro comum
+    app._prefs.clear()
+    assert app.load_prefs()["theme"] == "light"
+    assert os.path.exists(os.path.join(app.DATA, "config-antes-da-1.3.json"))
+    app.save_prefs(lang="pt")
+
+
+def test_valid_rules():
+    ok = {"2027": {"indicators": [], "incentives": {}, "lixo": 1}}
+    assert app.valid_rules(ok) == {"2027": {"indicators": [], "incentives": {}}}
+    for bad in ({}, {"27": ok["2027"]}, {"2027": {"indicators": 1, "incentives": {}}}):
+        try:
+            app.valid_rules(bad)
+        except ValueError:
+            continue
+        raise AssertionError(bad)
+
+
+def test_history():
+    row = {"valor": 1.0, "nome": "n", "num": 1, "den": 2}
+    app.save_run({"period": "2026-08", "doctors": [{"raw_name": "A", "rows": {"c1": row, "c2": row}}]})
+    h = app.load_history({"c1"})
+    assert h == [{"period": "2026-08", "manual": {}, "doctors": [{"raw_name": "A", "rows": {"c1": {"valor": 1.0, "nome": "n"}}}]}]
+    assert app.load_history({"c1"})[0] is h[0]           # segunda leitura vem da memória
 
 
 if __name__ == "__main__":

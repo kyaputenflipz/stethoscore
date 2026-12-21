@@ -2,7 +2,7 @@
 /* Stethoscore — interface · criado por José Filipe Pinheiro (kyaputenflipz) */
 
 const S = {
-  cfg: null, runs: [], period: null, run: null, view: "overview",
+  cfg: null, runs: [], period: null, run: null, view: "overview", rules: null, hist: [], trendHL: null,
   admin: null, savedUser: "", hasSavedPass: false, themeMQ: window.matchMedia("(prefers-color-scheme: dark)"),
 };
 const $ = (s, el = document) => el.querySelector(s);
@@ -69,6 +69,19 @@ function shortName(name) {
   return p.length > 1 ? `${p[0]} ${p[p.length - 1]}` : name;
 }
 
+/* ------------------------------------------------------------ regras por ano */
+/* Cada ano tem os seus limites, pesos e incentivos. Um ano sem regras próprias usa as do
+   ano anterior mais próximo (ou, se não houver, as mais antigas). */
+function rulesYearFor(rules, year) {
+  if (rules[year]) return year;
+  const ys = Object.keys(rules).sort();
+  return ys.filter(y => y < year).at(-1) || ys[0];
+}
+function rulesFor(year) {
+  const used = rulesYearFor(S.cfg.rules, year);
+  return { year: used, own: used === year, ...S.cfg.rules[used] };
+}
+
 /* ------------------------------------------------------------ cálculo */
 function evaluate(ind, h) {
   if (h === null || h === undefined) return { ratio: 0, status: "none" };
@@ -85,9 +98,9 @@ function incentive(ide, max) {
 }
 function band(ide) { return ide >= 90 ? "good" : ide >= 50 ? "warn" : "bad"; }
 
-function computeDoctor(doc, run) {
+function computeDoctor(doc, run, indicators) {
   const manual = run.manual?.[doc.raw_name] || {};
-  const items = S.cfg.indicators.map(ind => {
+  const items = indicators.map(ind => {
     const row = doc.rows[ind.codigo] || null;
     // valores manuais guardados com o código antigo (ex.: 435 era FL até à versão 1.1.0)
     const manualVal = manual[ind.codigo] ?? manual[String(ind.codigo).replace(/ FX$/, " FL")];
@@ -115,20 +128,151 @@ function computeDoctor(doc, run) {
   return { raw: doc.raw_name, name: prettyName(doc.raw_name), items, ide, maxIde, counts, dims,
            missingCount: missing.length, missW, ideAdj };
 }
-function computeAll() {
-  if (!S.run?.doctors) return [];
-  const docs = S.run.doctors.map(d => computeDoctor(d, S.run));
+/* Calcula um mês inteiro com as regras do ano desse mês */
+function computeRun(run) {
+  const rules = rulesFor(run.period.slice(0, 4));
+  const docs = run.doctors.map(d => computeDoctor(d, run, rules.indicators));
   const sorted = [...docs].sort((a, b) => b.ide - a.ide);
   sorted.forEach((d, i) => d.rank = i + 1);
   const med = {};
-  S.cfg.indicators.forEach((ind, k) => { med[ind.codigo] = median(docs.map(d => d.items[k].value)); });
+  rules.indicators.forEach((ind, k) => { med[ind.codigo] = median(docs.map(d => d.items[k].value)); });
   const usfIde = docs.length ? docs.reduce((s, d) => s + d.ide, 0) / docs.length : 0;
   const usfAdj = docs.length ? docs.reduce((s, d) => s + d.ideAdj, 0) / docs.length : 0;
-  const inc = S.cfg.incentives;
-  S.usf = { ide: usfIde, ideAdj: usfAdj, median: median(docs.map(x => x.ide)),
+  const inc = rules.incentives;
+  const usf = { ide: usfIde, ideAdj: usfAdj, median: median(docs.map(x => x.ide)),
             inc: { medicos: incentive(usfIde, inc.medicos), enfermeiros: incentive(usfIde, inc.enfermeiros), administrativos: incentive(usfIde, inc.administrativos) } };
-  docs.forEach(d => { d.medians = med; d.n = docs.length; d.medianIde = S.usf.median; d.usfIde = usfIde; d.incentives = S.usf.inc; });
-  return docs;
+  docs.forEach(d => { d.medians = med; d.n = docs.length; d.medianIde = usf.median; d.usfIde = usfIde; d.incentives = usf.inc; });
+  return { period: run.period, docs, usf, rules };
+}
+function computeAll() {
+  S.rules = rulesFor(S.period.slice(0, 4));
+  if (!S.run?.doctors?.length) return [];
+  const r = computeRun(S.run);
+  S.usf = r.usf;
+  return r.docs;
+}
+
+/* ------------------------------------------------------------ evolução */
+const TREND_MONTHS = 13;
+/* Meses guardados até ao mês escolhido (no máximo 13), já calculados, do mais antigo ao mais recente */
+function trendRuns() {
+  if (!S.run?.doctors?.length) return [];
+  const before = S.hist.filter(r => r.period < S.period && r.doctors.length);
+  return [...before, S.run].slice(-TREND_MONTHS).map(computeRun);
+}
+const monthIdx = p => +p.slice(0, 4) * 12 + +p.slice(5, 7) - 1;
+const monthShort = p => `${T("months")[+p.slice(5, 7) - 1].slice(0, 3)}${p.slice(5, 7) === "01" ? " " + p.slice(2, 4) : ""}`;
+function deltaHTML(x, dec = 1) {
+  const r = +x.toFixed(dec);
+  if (r === 0) return `<span class="muted">=</span>`;
+  return `<span class="delta ${r > 0 ? "pos" : "neg"}">${r > 0 ? "▲ +" : "▼ −"}${fmt(Math.abs(r), dec)}</span>`;
+}
+/* series: [{ name, cls, vals: [número|null], label }] — um valor por mês de runs */
+function trendSVG(runs, series, { W = 860, H = 250, right = 130 } = {}) {
+  const left = 34, top = 16, bottom = 28;
+  const i0 = monthIdx(runs[0].period), i1 = monthIdx(runs.at(-1).period);
+  const x = p => left + (W - left - right) * (i1 === i0 ? 0.5 : (monthIdx(p) - i0) / (i1 - i0));
+  const all = series.flatMap(s => s.vals).filter(v => v !== null);
+  let lo = Math.floor((Math.min(...all) - 1) / 5) * 5, hi = Math.ceil((Math.max(...all) + 1) / 5) * 5;
+  while (hi - lo < 15) { if (hi < 100) hi += 5; else lo -= 5; }
+  lo = Math.max(0, lo); hi = Math.min(100, Math.max(hi, lo + 15));
+  const y = v => top + (H - top - bottom) * (hi - v) / (hi - lo);
+  const step = hi - lo <= 25 ? 5 : hi - lo <= 50 ? 10 : 20;
+  let g = "";
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step)
+    g += `<g class="grid"><line x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}"/></g><g class="axis"><text x="${left - 8}" y="${y(v) + 4}" text-anchor="end">${v}</text></g>`;
+  [50, 90].filter(v => v > lo && v < hi).forEach(v => { g += `<line class="ref" x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}"/>`; });
+  const every = Math.ceil(runs.length * 46 / (W - left - right));
+  runs.forEach((r, i) => {
+    if ((runs.length - 1 - i) % every === 0) g += `<g class="axis"><text x="${x(r.period)}" y="${H - 8}" text-anchor="middle">${monthShort(r.period)}</text></g>`;
+    if (i && r.rules.year !== runs[i - 1].rules.year) {
+      const mx = (x(r.period) + x(runs[i - 1].period)) / 2;
+      g += `<line class="rule-ch" x1="${mx}" x2="${mx}" y1="${top}" y2="${H - bottom}"/><text class="ref-txt" x="${mx + 5}" y="${top + 9}">${T("tr_rules", r.rules.year)}</text>`;
+    }
+  });
+  const ends = [];
+  series.forEach(s => {
+    let path = "", pen = false, dots = "", last = null;
+    s.vals.forEach((v, i) => {
+      if (v === null) { pen = false; return; }
+      const px = x(runs[i].period), py = y(v);
+      path += `${pen ? "L" : "M"}${px.toFixed(1)},${py.toFixed(1)}`; pen = true;
+      dots += `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${s.cls.includes("other") ? 2 : 4}"/>`;
+      last = { py, v, i };
+    });
+    g += `<g class="tl ${s.cls}"><path d="${path}"/>${dots}</g>`;
+    if (s.label && last) ends.push({ py: last.py, x: x(runs[last.i].period), text: `${s.label} ${fmt(last.v, 1)}`, cls: s.cls });
+  });
+  // etiquetas no fim das linhas, sem se sobreporem
+  ends.sort((a, b) => a.py - b.py);
+  for (let i = 1; i < ends.length; i++) if (ends[i].py - ends[i - 1].py < 15) ends[i].py = ends[i - 1].py + 15;
+  const over = ends.length ? ends.at(-1).py - (H - bottom) : 0;
+  if (over > 0) ends.forEach(e => { e.py -= over; });
+  ends.forEach(e => { g += `<text class="end ${e.cls}" x="${e.x + 10}" y="${e.py + 4}">${esc(e.text)}</text>`; });
+  g += `<line class="cross hidden" y1="${top}" y2="${H - bottom}"/>`;
+  return { svg: `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(T("tr_aria"))}">${g}</svg>`, W, xs: runs.map(r => x(r.period)) };
+}
+function overviewTrend(runs, size) {
+  const names = new Map();
+  runs.forEach(r => r.docs.forEach(d => names.set(d.raw, d.name)));
+  const val = (r, raw) => r.docs.find(d => d.raw === raw)?.ide ?? null;
+  const docs = [...names].map(([raw, name]) => ({ raw, name, cls: "other", vals: runs.map(r => val(r, raw)) }));
+  const hl = docs.find(d => d.raw === S.trendHL);
+  const series = docs.filter(d => d !== hl);
+  if (hl) series.push({ ...hl, cls: "hl", label: shortName(hl.name) });
+  series.push({ name: T("tr_usf"), cls: "main", label: T("tr_usf"), vals: runs.map(r => r.usf.ide) });
+  return { chart: trendSVG(runs, series, size), docs };
+}
+function doctorTrend(d, runs) {
+  const series = [
+    { cls: "usf", label: T("tr_usf"), vals: runs.map(r => r.usf.ide) },
+    { cls: "main", label: shortName(d.name), vals: runs.map(r => r.docs.find(x => x.raw === d.raw)?.ide ?? null) },
+  ];
+  return trendSVG(runs, series, { W: 560, H: 230, right: 140 });
+}
+/* Indicadores cujos pontos mudaram desde o mês guardado anterior */
+function changesSince(d, runs) {
+  const prev = runs.at(-2);
+  const old = prev?.docs.find(x => x.raw === d.raw);
+  if (!old) return null;
+  const list = d.items.map(it => {
+    const o = old.items.find(x => biId(x.ind.codigo) === biId(it.ind.codigo) && biId(it.ind.codigo) !== null) || null;
+    return { it, from: o?.value ?? null, diff: it.points - (o?.points || 0) };
+  }).filter(c => Math.abs(c.diff) >= 0.05);
+  return { prev: prev.period, ide: d.ide - old.ide, rules: prev.rules.year !== runs.at(-1).rules.year ? [prev.rules.year, runs.at(-1).rules.year] : null,
+           up: list.filter(c => c.diff > 0).sort((a, b) => b.diff - a.diff), down: list.filter(c => c.diff < 0).sort((a, b) => a.diff - b.diff) };
+}
+function changesHTML(ch) {
+  const v = x => x === null ? T("no_value") : fmt(x, Math.abs(x) >= 100 ? 0 : Math.abs(x) >= 10 ? 1 : 2);
+  const row = c => `<li><span class="nm">${esc(c.it.name)}<small>${v(c.from)} → ${v(c.it.value)}</small></span>${deltaHTML(c.diff, 2)}</li>`;
+  const block = (title, list) => !list.length ? "" : `<h4>${title}</h4><ul class="ch-list">${list.slice(0, 4).map(row).join("")}</ul>${list.length > 4 ? `<p class="muted ch-more">${T("ch_more", list.length - 4)}</p>` : ""}`;
+  return `<div class="ch-head">${T("ch_title", esc(periodLabel(ch.prev)))} ${deltaHTML(ch.ide)}</div>
+    ${ch.rules ? `<p class="muted ch-more">${T("ch_rules", ...ch.rules)}</p>` : ""}
+    ${ch.up.length || ch.down.length ? block(T("ch_up"), ch.up) + block(T("ch_down"), ch.down) : `<p class="muted ch-more">${T("ch_none")}</p>`}`;
+}
+function doctorTrendCard(d, runs) {
+  if (runs.length < 2) return `<div class="card card-pad trend-card"><h3>${T("tr_title")}</h3><p class="muted" style="margin:6px 0 0">${T("tr_need")}</p></div>`;
+  const ch = changesSince(d, runs);
+  return `<div class="card card-pad trend-card"><h3>${T("tr_title")}</h3>
+    <div class="trend-split"><div class="chart" data-trend="doc">${doctorTrend(d, runs).svg}</div>
+    <div class="changes">${ch ? changesHTML(ch) : `<p class="muted ch-more">${T("tr_new")}</p>`}</div></div></div>`;
+}
+/* Ao passar o rato: linha vertical no mês e valores desse mês */
+function bindTrendTips(el, chart, runs, rows) {
+  const svg = $("svg", el), cross = $(".cross", el), tip = $("#tip");
+  svg.addEventListener("mousemove", e => {
+    const b = svg.getBoundingClientRect();
+    const px = (e.clientX - b.left) * chart.W / b.width;
+    let i = 0;
+    chart.xs.forEach((x, k) => { if (Math.abs(x - px) < Math.abs(chart.xs[i] - px)) i = k; });
+    cross.setAttribute("x1", chart.xs[i]); cross.setAttribute("x2", chart.xs[i]); cross.classList.remove("hidden");
+    tip.innerHTML = `<b>${esc(periodLabel(runs[i].period))}</b>${rows(runs[i]).map(([n, v, strong]) =>
+      `<div class="r${strong ? " strong" : ""}"><span>${esc(n)}</span><span>${v === null ? "—" : fmt(v, 1)}</span></div>`).join("")}`;
+    tip.classList.remove("hidden");
+    tip.style.left = Math.min(window.innerWidth - tip.offsetWidth - 12, e.clientX + 14) + "px";
+    tip.style.top = Math.min(window.innerHeight - tip.offsetHeight - 12, e.clientY + 14) + "px";
+  });
+  svg.addEventListener("mouseleave", () => { tip.classList.add("hidden"); cross.classList.add("hidden"); });
 }
 
 /* ------------------------------------------------------------ apresentação de intervalos */
@@ -350,15 +494,23 @@ function bindChartTips(el, rows) {
     gr.addEventListener("click", () => { tip.classList.add("hidden"); S.view = d.raw; render(); $("#main").scrollTop = 0; });
   });
 }
+function rulesNoteHTML() {
+  const y = S.period.slice(0, 4);
+  return S.rules.own ? "" : `<p class="warnbox rules-note">${T("rules_note", y, S.rules.year)}</p>`;
+}
 function renderOverview(docs) {
+  const runs = trendRuns();
+  const prev = runs.length > 1 ? runs.at(-2) : null;
+  const prevIde = d => prev?.docs.find(x => x.raw === d.raw)?.ide ?? null;
+  const prevLbl = prev ? esc(periodLabel(prev.period)) : "";
   const byIde = [...docs].sort((a, b) => b.ide - a.ide);
   const best = byIde[0];
   const n90 = docs.filter(d => d.ide >= 90).length;
   const anyMissing = docs.some(d => d.missingCount);
   const chart = ideChartSVG(docs);
-  let h = `<div class="page-head"><div><h1>${T("overview")}</h1><div class="sub">${T("ov_sub", esc(periodLabel(S.period)), docs.length)}</div></div></div>
+  let h = `<div class="page-head"><div><h1>${T("overview")}</h1><div class="sub">${T("ov_sub", esc(periodLabel(S.period)), docs.length)}</div></div></div>${rulesNoteHTML()}
   <div class="grid kpis">
-    <div class="card kpi"><div class="lbl">${T("kpi_usf")} <span class="info-i" title="${esc(T("kpi_usf_info"))}">i</span></div><div class="val">${fmt(S.usf.ide, 1)}</div><div class="hint">${anyMissing ? T("kpi_adj", fmt(S.usf.ideAdj, 1)) : T("kpi_median", fmt(S.usf.median, 1))}</div></div>
+    <div class="card kpi"><div class="lbl">${T("kpi_usf")} <span class="info-i" title="${esc(T("kpi_usf_info"))}">i</span></div><div class="val">${fmt(S.usf.ide, 1)}</div><div class="hint">${anyMissing ? T("kpi_adj", fmt(S.usf.ideAdj, 1)) : T("kpi_median", fmt(S.usf.median, 1))}${prev ? ` · ${deltaHTML(S.usf.ide - prev.usf.ide)} ${T("since", prevLbl)}` : ""}</div></div>
     <div class="card kpi"><div class="lbl">${T("kpi_best")}</div><div class="val">${fmt(best.ide, 1)}</div><div class="hint">${esc(best.name)}</div></div>
     <div class="card kpi"><div class="lbl">${T("kpi_n90")}</div><div class="val">${n90}</div><div class="hint">${T("of_n", docs.length)}</div></div>
     <div class="card kpi"><div class="lbl">${T("kpi_comp")}</div><div class="val">${money(S.usf.inc.medicos)}</div><div class="hint">${T("kpi_comp_hint", money(S.usf.inc.enfermeiros), money(S.usf.inc.administrativos))}</div></div>
@@ -370,13 +522,15 @@ function renderOverview(docs) {
     </div>
     <div class="chart" id="ideChart">${chart.svg}</div>
   </div>
+  <div class="card card-pad" id="trendCard"></div>
   <div class="card" style="margin-top:16px"><div class="table-wrap"><table>
-    <thead><tr><th>#</th><th>${T("th_doctor")}</th><th class="num">IDE</th><th style="width:24%"></th><th class="num">${T("th_diff")}</th>${anyMissing ? `<th class="num">${T("th_adj")}</th>` : ""}<th>${T("th_inds")}</th></tr></thead>
+    <thead><tr><th>#</th><th>${T("th_doctor")}</th><th class="num">IDE</th><th style="width:24%"></th><th class="num">${T("th_diff")}</th>${prev ? `<th class="num">${T("th_since", prevLbl)}</th>` : ""}${anyMissing ? `<th class="num">${T("th_adj")}</th>` : ""}<th>${T("th_inds")}</th></tr></thead>
     <tbody>${byIde.map(d => `<tr class="clickable" data-view="${esc(d.raw)}">
       <td class="muted">${d.rank}</td><td><b>${esc(d.name)}</b></td>
       <td class="num"><span class="pill ${band(d.ide)}">${fmt(d.ide, 1)}</span></td>
       <td><div class="ide-bar"><i class="${band(d.ide)}" style="width:${Math.min(100, d.ide / d.maxIde * 100)}%"></i></div></td>
       <td class="num"><span class="delta ${d.ide >= S.usf.ide ? "pos" : "neg"}">${d.ide >= S.usf.ide ? "+" : "−"}${fmt(Math.abs(d.ide - S.usf.ide), 1)}</span></td>
+      ${prev ? `<td class="num">${prevIde(d) === null ? "—" : deltaHTML(d.ide - prevIde(d))}</td>` : ""}
       ${anyMissing ? `<td class="num muted">${d.missingCount ? fmt(d.ideAdj, 1) : "—"}</td>` : ""}
       <td><span class="counts"><span class="g" title="${T("c_good")}">${d.counts.good}</span><span class="y" title="${T("c_warn")}">${d.counts.warn}</span><span class="r" title="${T("c_bad")}">${d.counts.bad}</span>${d.counts.none ? `<span class="n" title="${T("c_none")}">${d.counts.none}</span>` : ""}</span></td></tr>`).join("")}</tbody>
   </table></div></div>
@@ -389,7 +543,7 @@ function renderOverview(docs) {
     <div class="table-wrap"><table class="heat"><thead><tr><th>${T("th_indicator")}</th><th class="num">${T("th_weight")}</th><th>${T("th_expected")}</th>
       ${byIde.map(d => `<th class="doc">${esc(shortName(d.name))}</th>`).join("")}<th class="doc">${T("th_median")}</th></tr></thead><tbody>`;
   let lastDim = null;
-  S.cfg.indicators.forEach((ind, k) => {
+  S.rules.indicators.forEach((ind, k) => {
     if (ind.dimensao !== lastDim) { lastDim = ind.dimensao; h += `<tr class="dim-row"><td colspan="${byIde.length + 4}">${esc(window.I18N.dim(ind.dimensao))}</td></tr>`; }
     const nm = byIde[0].items[k].name;
     h += `<tr><td>${codeHTML(ind.codigo, false)}<span class="ind-name">${esc(nm)}</span>${ind.manual ? `<span class="tag-manual">${T("tag_manual")}</span>` : ""}</td>
@@ -401,6 +555,20 @@ function renderOverview(docs) {
   $("#main").innerHTML = h;
   $$("tr.clickable").forEach(r => r.onclick = () => { S.view = r.dataset.view; render(); $("#main").scrollTop = 0; });
   bindChartTips($("#ideChart"), chart.rows);
+  drawOverviewTrend(runs);
+}
+function drawOverviewTrend(runs) {
+  const el = $("#trendCard");
+  if (runs.length < 2) { el.innerHTML = `<h3>${T("tr_title")}</h3><p class="muted" style="margin:6px 0 0">${T("tr_need")}</p>`; return; }
+  const t = overviewTrend(runs);
+  el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:6px;flex-wrap:wrap">
+      <h3>${T("tr_title")}</h3><div class="chart-legend"><span><i class="line-main"></i>${T("tr_usf")}</span><span><i class="line-other"></i>${T("tr_each")}</span></div></div>
+    <div class="chart">${t.chart.svg}</div>
+    <div class="hl-row"><span class="muted">${T("tr_pick")}</span>${t.docs.sort((a, b) => a.name.localeCompare(b.name)).map(d =>
+      `<button class="hl-chip" data-hl="${esc(d.raw)}" aria-pressed="${S.trendHL === d.raw}">${esc(shortName(d.name))}</button>`).join("")}</div>`;
+  bindTrendTips($(".chart", el), t.chart, runs, r => [[T("tr_usf"), r.usf.ide, true],
+    ...[...r.docs].sort((a, b) => b.ide - a.ide).map(d => [d.name, d.ide, d.raw === S.trendHL])]);
+  $$("[data-hl]", el).forEach(b => b.onclick = () => { S.trendHL = S.trendHL === b.dataset.hl ? null : b.dataset.hl; drawOverviewTrend(runs); });
 }
 
 function ringSVG(d) {
@@ -462,16 +630,20 @@ function indicatorTableHTML(d, printable) {
 }
 function renderDoctor(d) {
   const an = analysisHTML(d);
+  const runs = trendRuns();
   $("#main").innerHTML = `
     <div class="page-head"><div><h1>${esc(d.name)}</h1><div class="sub">${T("doc_sub", esc(periodLabel(S.period)), d.rank, d.n, d.counts.good, d.counts.warn, d.counts.bad, d.counts.none)}</div></div>
-      <button class="btn" id="pdfOne"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h6"/></svg>${T("pdf_one")}</button></div>
+      <button class="btn" id="pdfOne"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h6"/></svg>${T("pdf_one")}</button></div>${rulesNoteHTML()}
     ${doctorHeroHTML(d)}
+    ${doctorTrendCard(d, runs)}
     <details class="card analysis" id="anBox" ${S.analysisOpen ? "open" : ""}>
       <summary><svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>${T("analysis_title")} <span class="sumtxt">· ${esc(an.short)}</span></summary>
       <div class="analysis-body">${an.html}</div>
     </details>
     <div class="card" style="margin-top:16px"><div class="table-wrap">${indicatorTableHTML(d, false)}</div></div>
     <p class="muted" style="font-size:12px;margin-top:10px">${T("manual_note")}</p>`;
+  const tc = $('[data-trend="doc"]');
+  if (tc) bindTrendTips(tc, doctorTrend(d, runs), runs, r => [[d.name, r.docs.find(x => x.raw === d.raw)?.ide ?? null, true], [T("tr_usf"), r.usf.ide, false]]);
   $("#anBox").addEventListener("toggle", e => { S.analysisOpen = e.target.open; });
   $("#pdfOne").onclick = () => exportPdf([d], false);
   $$(".manual-input").forEach(inp => {
@@ -481,6 +653,7 @@ function renderDoctor(d) {
       const v = parseNum(inp.value);
       if (inp.value.trim() && v === null) { toast(T("invalid_value")); return; }
       S.run.manual = S.run.manual || {};
+      const h = S.hist.find(x => x.period === S.period); if (h) h.manual = S.run.manual;
       const m = S.run.manual[d.raw] = S.run.manual[d.raw] || {};
       if (v === null) delete m[it.ind.codigo]; else m[it.ind.codigo] = v;
       saveManual();
@@ -496,8 +669,18 @@ function saveManual() {
 
 /* ------------------------------------------------------------ PDF */
 let _pdfCss = null;
+function overviewTrendPrint(runs) {
+  const hl = S.trendHL; S.trendHL = null;
+  const svg = overviewTrend(runs, { H: 185 }).chart.svg;
+  S.trendHL = hl;
+  return svg;
+}
 async function buildPdfHtml(list, includeCover) {
+  await S.histReady;
   const all = computeAll();
+  const runs = trendRuns();
+  const prev = runs.length > 1 ? runs.at(-2) : null;
+  const prevIde = d => prev?.docs.find(x => x.raw === d.raw)?.ide ?? null;
   if (!_pdfCss) _pdfCss = await (await fetch("/static/app.css")).text();
   const css = _pdfCss;
   const now = new Date();
@@ -508,12 +691,13 @@ async function buildPdfHtml(list, includeCover) {
     body += `<section class="cover"><h1>${T("pdf_title")}</h1><div class="sub">${T("pdf_sub", esc(periodLabel(S.period)), stamp)}</div>
       <div class="grid kpis" style="margin-top:16px">
         <div class="card kpi"><div class="lbl">${T("pdf_kpi_usf")}</div><div class="val">${fmt(S.usf.ide, 1)}</div><div class="hint">${T("kpi_median", fmt(S.usf.median, 1))}</div></div>
-        ${["medicos", "enfermeiros", "administrativos"].map(k => `<div class="card kpi"><div class="lbl">${T("per_month", T("prof_" + k))}</div><div class="val">${money(S.usf.inc[k])}</div><div class="hint">${T("max_x", money(S.cfg.incentives[k]))}</div></div>`).join("")}
+        ${["medicos", "enfermeiros", "administrativos"].map(k => `<div class="card kpi"><div class="lbl">${T("per_month", T("prof_" + k))}</div><div class="val">${money(S.usf.inc[k])}</div><div class="hint">${T("max_x", money(S.rules.incentives[k]))}</div></div>`).join("")}
       </div>
       <div class="card card-pad chart" style="margin-top:12px"><h3 style="margin-bottom:6px">${T("chart_title")}</h3>${ideChartSVG(all).svg}</div>
-      <table style="margin-top:14px"><thead><tr><th>#</th><th>${T("th_doctor")}</th><th class="num">IDE</th><th class="num">${T("th_diff")}</th><th class="num">${T("th_adj")}</th><th>${T("th_inds")}</th></tr></thead><tbody>
+      ${runs.length > 1 ? `<div class="card card-pad chart" style="margin-top:12px"><h3 style="margin-bottom:6px">${T("tr_title")}</h3>${overviewTrendPrint(runs)}</div>` : ""}
+      <table style="margin-top:14px"><thead><tr><th>#</th><th>${T("th_doctor")}</th><th class="num">IDE</th><th class="num">${T("th_diff")}</th>${prev ? `<th class="num">${T("th_since", esc(periodLabel(prev.period)))}</th>` : ""}${all.some(d => d.missingCount) ? `<th class="num">${T("th_adj")}</th>` : ""}<th>${T("th_inds")}</th></tr></thead><tbody>
       ${ranked.map(d => `<tr><td>${d.rank}</td><td><b>${esc(d.name)}</b></td><td class="num"><span class="pill ${band(d.ide)}">${fmt(d.ide, 1)}</span></td>
-        <td class="num">${d.ide >= S.usf.ide ? "+" : "−"}${fmt(Math.abs(d.ide - S.usf.ide), 1)}</td><td class="num">${d.missingCount ? fmt(d.ideAdj, 1) : "—"}</td>
+        <td class="num">${d.ide >= S.usf.ide ? "+" : "−"}${fmt(Math.abs(d.ide - S.usf.ide), 1)}</td>${prev ? `<td class="num">${prevIde(d) === null ? "—" : deltaHTML(d.ide - prevIde(d))}</td>` : ""}${all.some(x => x.missingCount) ? `<td class="num">${d.missingCount ? fmt(d.ideAdj, 1) : "—"}</td>` : ""}
         <td><span class="counts"><span class="g">${d.counts.good}</span><span class="y">${d.counts.warn}</span><span class="r">${d.counts.bad}</span>${d.counts.none ? `<span class="n">${d.counts.none}</span>` : ""}</span></td></tr>`).join("")}
       </tbody></table>
       <p class="muted" style="margin-top:12px">${T("pdf_note")}</p></section>`;
@@ -522,7 +706,9 @@ async function buildPdfHtml(list, includeCover) {
     const pb = includeCover || i > 0 ? "pb" : "";
     body += `<section class="doc ${pb}">
       <div class="page-head"><div><h1>${esc(d.name)}</h1><div class="sub">${T("pdf_doc_sub", esc(periodLabel(S.period)), d.rank, d.n, stamp)}</div></div></div>
+      ${S.rules.own ? "" : `<p class="muted">${T("rules_note", S.period.slice(0, 4), S.rules.year)}</p>`}
       ${doctorHeroHTML(d)}
+      ${runs.length > 1 ? doctorTrendCard(d, runs) : ""}
       <div class="card card-pad" style="margin-top:12px"><h3>${T("analysis_title")}</h3>${analysisHTML(d).html}</div>
       <div class="card pb-soft" style="margin-top:12px">${indicatorTableHTML(d, true)}</div></section>`;
   });
@@ -553,6 +739,9 @@ async function buildPdfHtml(list, includeCover) {
       .cover h1 { font-size: 26px; } .cover .sub { color: var(--muted); }
       .cover .kpis { grid-template-columns: repeat(4, 1fr); } .cover .kpi .val { font-size: 20px; }
       .chart .name { font-size: 12px; }
+      .cover .card-pad { padding: 12px 16px; }
+      .ch-list li { font-size: 11px; padding: 2px 0; } .ch-list small, .ch-more { font-size: 10px; } .trend-split { gap: 16px; }
+      .trend-card { margin-top: 12px; break-inside: avoid; } .trend-split { grid-template-columns: 1.15fr 1fr !important; }
       </style></head><body>${body}</body></html>`;
 }
 function pdfName(list, includeCover) {
@@ -744,16 +933,26 @@ function openSettings() {
   }
   const draft = JSON.parse(JSON.stringify(publicCfg(S.cfg)));
   let tab = "ind";
+  let year = S.period.slice(0, 4);
+  const own = () => !!draft.rules[year];
+  const R = () => draft.rules[rulesYearFor(draft.rules, year)];
+  const yearBar = () => {
+    const now = new Date().getFullYear();
+    const years = [...new Set([...Object.keys(draft.rules), ...S.runs.map(r => r.slice(0, 4)), String(now), String(now + 1)])].sort().reverse();
+    return `<div class="year-bar"><label>${T("yr_label")} <select id="setYear">${years.map(y => `<option value="${y}" ${y === year ? "selected" : ""}>${y}${draft.rules[y] ? "" : " " + T("yr_inherit")}</option>`).join("")}</select></label>
+      ${own() ? `<span class="muted">${T("yr_own", year)}</span>${Object.keys(draft.rules).length > 1 ? `<button class="btn small danger" id="delYear">${T("yr_del", year)}</button>` : ""}`
+        : `<span>${T("yr_none", year, rulesYearFor(draft.rules, year))}</span><button class="btn small primary" id="newYear">${T("yr_new", year)}</button>`}</div>`;
+  };
   const doctorNames = (S.run?.doctors || []).map(d => d.raw_name);
   const draw = () => {
     const tabs = ["ind", "inc", "names", "pdf", "sec"].map(k => [k, T("tabs")[k]]);
     let h = `<div style="display:flex;justify-content:space-between;align-items:center"><h2>${T("settings")}</h2><span class="muted" style="font-size:12px">${esc(T("created_by", window.IDE_VERSION, window.IDE_AUTHOR))}</span></div>
       <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${tab === k ? "active" : ""}" data-tab="${k}">${l}</button>`).join("")}</div>`;
     if (tab === "ind") {
-      const tot = draft.indicators.reduce((s, i) => s + (+i.peso || 0), 0);
-      h += `<p class="muted" style="margin:0">${T("ind_help", fmt(tot, 1))}</p>
-      <div class="settings-scroll"><table><thead><tr><th>${T("th_code")}</th><th>${T("th_desig")}</th><th>${T("th_dim")}</th><th class="num">${T("th_minacc")}</th><th class="num">${T("th_minexp")}</th><th class="num">${T("th_maxexp")}</th><th class="num">${T("th_maxacc")}</th><th class="num">${T("th_weight")}</th><th>${T("th_manual")}</th><th></th></tr></thead><tbody>
-      ${draft.indicators.map((i, k) => `<tr data-k="${k}">
+      const tot = R().indicators.reduce((s, i) => s + (+i.peso || 0), 0);
+      h += `${yearBar()}<p class="muted" style="margin:0">${T("ind_help", fmt(tot, 1))}</p>
+      <fieldset class="plain" ${own() ? "" : "disabled"}><div class="settings-scroll"><table><thead><tr><th>${T("th_code")}</th><th>${T("th_desig")}</th><th>${T("th_dim")}</th><th class="num">${T("th_minacc")}</th><th class="num">${T("th_minexp")}</th><th class="num">${T("th_maxexp")}</th><th class="num">${T("th_maxacc")}</th><th class="num">${T("th_weight")}</th><th>${T("th_manual")}</th><th></th></tr></thead><tbody>
+      ${R().indicators.map((i, k) => `<tr data-k="${k}">
         <td><input class="wide" data-f="codigo" value="${esc(i.codigo)}" style="width:118px"></td>
         <td><input class="wide" data-f="nome" value="${esc(i.nome)}" style="min-width:230px"></td>
         <td><input class="wide" data-f="dimensao" value="${esc(i.dimensao)}" style="width:128px"></td>
@@ -761,11 +960,11 @@ function openSettings() {
         <td style="text-align:center"><input type="checkbox" data-f="manual" ${i.manual ? "checked" : ""}></td>
         <td><button class="icon-btn" data-del="${k}" title="${T("remove")}"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button></td></tr>`).join("")}
       </tbody></table></div>
-      <div style="display:flex;gap:8px"><button class="btn small" id="addInd">${T("add_ind")}</button><button class="btn small danger" id="resetInd">${T("reset_ind")}</button></div>`;
+      <div style="display:flex;gap:8px"><button class="btn small" id="addInd">${T("add_ind")}</button><button class="btn small danger" id="resetInd">${T("reset_ind")}</button></div></fieldset>`;
     } else if (tab === "inc") {
-      h += `<p class="muted" style="margin:0">${T("inc_help")}</p>
-      <div class="form-grid">${["medicos", "enfermeiros", "administrativos"].map(k => [k, T("prof_" + k)]).map(([k, l]) =>
-        `<label class="field"><span>${T("eur_month", l)}</span><input data-inc="${k}" value="${esc(String(draft.incentives[k]).replace(".", ","))}"></label>`).join("")}</div>`;
+      h += `${yearBar()}<p class="muted" style="margin:0">${T("inc_help")}</p>
+      <fieldset class="plain" ${own() ? "" : "disabled"}><div class="form-grid">${["medicos", "enfermeiros", "administrativos"].map(k => [k, T("prof_" + k)]).map(([k, l]) =>
+        `<label class="field"><span>${T("eur_month", l)}</span><input data-inc="${k}" value="${esc(String(R().incentives[k]).replace(".", ","))}"></label>`).join("")}</div></fieldset>`;
     } else if (tab === "names") {
       h += `<p class="muted" style="margin:0">${T("names_help")}</p>`;
       if (!doctorNames.length) h += `<p class="muted">${T("names_need")}</p>`;
@@ -785,13 +984,16 @@ function openSettings() {
     body.innerHTML = h;
     // eventos
     $$(".tab", body).forEach(b => b.onclick = () => { collect(); tab = b.dataset.tab; draw(); });
-    $$("[data-del]", body).forEach(b => b.onclick = () => { collect(); draft.indicators.splice(+b.dataset.del, 1); draw(); });
-    $("#addInd")?.addEventListener("click", () => { collect(); draft.indicators.push({ codigo: "", nome: "", dimensao: draft.indicators.at(-1)?.dimensao || "", min_aceit: 0, min_esper: 0, max_esper: 100, max_aceit: 100, peso: 0, manual: false }); draw(); $(".settings-scroll", body).scrollTop = 1e6; });
+    $$("[data-del]", body).forEach(b => b.onclick = () => { collect(); R().indicators.splice(+b.dataset.del, 1); draw(); });
+    $("#addInd")?.addEventListener("click", () => { collect(); R().indicators.push({ codigo: "", nome: "", dimensao: R().indicators.at(-1)?.dimensao || "", min_aceit: 0, min_esper: 0, max_esper: 100, max_aceit: 100, peso: 0, manual: false }); draw(); $(".settings-scroll", body).scrollTop = 1e6; });
     $("#resetInd")?.addEventListener("click", async () => {
       if (!confirm(T("confirm_reset"))) return;
-      try { const r = await api("/api/admin/reset_indicators", {}, { "X-Admin": S.admin }); draft.indicators = r.config.indicators; S.cfg = r.config; draw(); render(); toast(T("t_reset")); }
+      try { const r = await api("/api/admin/reset_indicators", {}, { "X-Admin": S.admin }); R().indicators = r.indicators; draw(); toast(T("t_reset"), 5000); }
       catch (e) { showErr(e.message); }
     });
+    $("#setYear")?.addEventListener("change", e => { collect(); year = e.target.value; draw(); });
+    $("#newYear")?.addEventListener("click", () => { draft.rules[year] = JSON.parse(JSON.stringify(R())); draw(); toast(T("t_yr_new", year), 5000); });
+    $("#delYear")?.addEventListener("click", () => { if (!confirm(T("yr_del_ask", year))) return; delete draft.rules[year]; draw(); });
     $("#pickDir")?.addEventListener("click", async () => {
       const r = await api("/api/choose_folder", {});
       if (r.ok && r.path) { $("#pdfDir").value = r.path; } else if (!r.ok) toast(T("t_type_path"));
@@ -803,8 +1005,8 @@ function openSettings() {
   };
   const showErr = m => { const e = $("#setErr"); e.textContent = m; e.classList.remove("hidden"); };
   function collect() {
-    $$("tr[data-k]", body).forEach(tr => {
-      const i = draft.indicators[+tr.dataset.k];
+    if (own()) $$("tr[data-k]", body).forEach(tr => {
+      const i = R().indicators[+tr.dataset.k];
       $$("[data-f]", tr).forEach(inp => {
         const f = inp.dataset.f;
         if (f === "manual") i.manual = inp.checked;
@@ -812,15 +1014,17 @@ function openSettings() {
         else i[f] = inp.value.trim();
       });
     });
-    $$("[data-inc]", body).forEach(inp => { const v = parseNum(inp.value); if (v !== null) draft.incentives[inp.dataset.inc] = v; });
+    if (own()) $$("[data-inc]", body).forEach(inp => { const v = parseNum(inp.value); if (v !== null) R().incentives[inp.dataset.inc] = v; });
     $$("[data-name]", body).forEach(inp => { const v = inp.value.trim(); if (v) draft.name_overrides[inp.dataset.name] = v; else delete draft.name_overrides[inp.dataset.name]; });
     if ($("#pdfDir")) draft.pdf_dir = $("#pdfDir").value.trim();
   }
   async function save() {
     collect();
-    const payload = { indicators: draft.indicators, incentives: draft.incentives, name_overrides: draft.name_overrides, pdf_dir: draft.pdf_dir };
-    const bad = draft.indicators.find(i => !i.codigo || +i.min_aceit > +i.min_esper || +i.min_esper > +i.max_esper || +i.max_esper > +i.max_aceit);
-    if (bad) return showErr(T("bad_ind", bad.codigo || T("no_code")));
+    const payload = { rules: draft.rules, name_overrides: draft.name_overrides, pdf_dir: draft.pdf_dir };
+    for (const [y, r] of Object.entries(draft.rules)) {
+      const bad = r.indicators.find(i => !i.codigo || +i.min_aceit > +i.min_esper || +i.min_esper > +i.max_esper || +i.max_esper > +i.max_aceit);
+      if (bad) return showErr(`${y}: ${T("bad_ind", bad.codigo || T("no_code"))}`);
+    }
     if ($("#newPw")?.value) {
       if ($("#newPw").value !== $("#newPw2").value) return showErr(T("pw_mismatch"));
       payload.new_password = $("#newPw").value;
@@ -828,6 +1032,7 @@ function openSettings() {
     try {
       const r = await api("/api/admin/save", payload, { "X-Admin": S.admin });
       S.cfg = { ...S.cfg, ...r.config };
+      S.histReady = api("/api/history").then(h => { S.hist = h.runs; render(); }).catch(() => {});
       render(); toast(T("t_saved"));
       if (payload.new_password) { $("#newPw").value = ""; $("#newPw2").value = ""; }
     } catch (e) {
@@ -837,7 +1042,7 @@ function openSettings() {
   draw();
   if (!$("#dlgSettings").open) $("#dlgSettings").showModal();
 }
-function publicCfg(cfg) { return { indicators: cfg.indicators, incentives: cfg.incentives, name_overrides: cfg.name_overrides || {}, pdf_dir: cfg.pdf_dir, theme: cfg.theme, lang: cfg.lang }; }
+function publicCfg(cfg) { return { rules: cfg.rules, name_overrides: cfg.name_overrides || {}, pdf_dir: cfg.pdf_dir, theme: cfg.theme, lang: cfg.lang }; }
 function prettyNameRaw(raw) { const ov = S.cfg.name_overrides; S.cfg.name_overrides = {}; const n = prettyName(raw); S.cfg.name_overrides = ov; return n; }
 function themeOptsHTML() {
   const t = S.cfg.theme;
@@ -868,11 +1073,13 @@ function bindThemeOpts() {
 async function refreshState() {
   const st = await api("/api/state");
   S.cfg = st.config; S.runs = st.runs; S.savedUser = st.saved_user; S.hasSavedPass = st.has_saved_pass; S.dataDir = st.data_dir;
+  S.histReady = api("/api/history").then(h => { S.hist = h.runs; }).catch(() => { S.hist = []; });
   return st;
 }
 async function loadPeriod(p) {
   S.period = p;
   const r = await api("/api/run/" + p);
+  await S.histReady;
   S.run = r && r.doctors ? r : null;
   if (S.view !== "overview" && !(S.run?.doctors || []).some(d => d.raw_name === S.view)) S.view = "overview";
   render();
