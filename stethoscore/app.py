@@ -12,6 +12,7 @@ import os
 import pathlib
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -35,9 +36,10 @@ SOCIAL = {
     "instagram": "https://www.instagram.com/kyaputenflipz/",
     "linkedin": "https://www.linkedin.com/in/josefilipepinheiro/",
 }
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 GITHUB_REPO = "kyaputenflipz/stethoscore"   # de onde vêm as atualizações
-CONFIG_VERSION = 2
+CONFIG_VERSION = 3
+BASE_YEAR = "2026"          # ano a que se referem os indicadores de origem
 
 
 # ---------------------------------------------------------------- caminhos
@@ -81,6 +83,16 @@ LOG_FILE = os.path.join(DATA, "registo.log")
 R01_CACHE_FILE = os.path.join(DATA, "r01_cache.json")
 DIAG_DIR = os.path.join(DATA, "diagnostico")
 UPDATE_CACHE = os.path.join(DATA, "atualizacao.json")
+
+
+def pick_prefs_file():
+    """Preferências de cada pessoa: ficam no computador, nunca na pasta partilhada."""
+    base = os.environ.get("STETHOSCORE_PREFS") or os.path.join(
+        os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Stethoscore")
+    return os.path.join(base, "preferencias.json")
+
+
+PREFS_FILE = pick_prefs_file()
 
 
 def log(msg):
@@ -140,39 +152,84 @@ def hash_pw(pw: str, salt: str) -> str:
     return hashlib.sha256((salt + pw).encode("utf-8")).hexdigest()
 
 
-def default_config():
+def default_indicators():
     with open(os.path.join(resource_dir(), "default_indicators.json"), encoding="utf-8") as f:
-        indicators = json.load(f)
+        return json.load(f)
+
+
+def default_config():
+    """Definições comuns a toda a USF (config.json, ao lado do programa)."""
     salt = secrets.token_hex(8)
     return {
-        "indicators": indicators,
-        "incentives": {"medicos": 2860, "enfermeiros": 460, "administrativos": 147},
+        # regras (limites, pesos e incentivos) por ano; um ano sem regras próprias usa as do anterior
+        "rules": {BASE_YEAR: {
+            "indicators": default_indicators(),
+            "incentives": {"medicos": 2860, "enfermeiros": 460, "administrativos": 147},
+        }},
         "name_overrides": {},
-        "theme": "auto",
-        "lang": "pt",
-        "pdf_dir": os.path.join(os.path.expanduser("~"), "Documents", "Stethoscore"),
         "admin_salt": salt,
         "admin_hash": hash_pw("admin", salt),
-        "saved_user": "",
-        "saved_pass": "",
         "config_version": CONFIG_VERSION,
     }
 
 
 def migrate_config(cfg) -> bool:
     """Atualiza definições guardadas por versões anteriores. Devolve True se mudou algo."""
-    if int(cfg.get("config_version") or 1) >= CONFIG_VERSION:
+    version = int(cfg.get("config_version") or 1)
+    if version >= CONFIG_VERSION:
         return False
-    for ind in cfg.get("indicators") or []:
-        code = (ind.get("codigo") or "").strip()
-        if code.startswith("2020.435.01"):      # vacina da gripe: só existe em FX
-            ind["codigo"] = "2020.435.01 FX"
-            ind["manual"] = False
-        elif code.startswith("2013.275.01"):    # novos DM2 c/ metformina: vem em FL
-            ind["manual"] = False
-        # 2017.365.01 continua "manual": vem do R01 quando existe, mas pode ser corrigido à mão
+    if version < 2:
+        for ind in cfg.get("indicators") or []:
+            code = (ind.get("codigo") or "").strip()
+            if code.startswith("2020.435.01"):      # vacina da gripe: só existe em FX
+                ind["codigo"] = "2020.435.01 FX"
+                ind["manual"] = False
+            elif code.startswith("2013.275.01"):    # novos DM2 c/ metformina: vem em FL
+                ind["manual"] = False
+            # 2017.365.01 continua "manual": vem do R01 quando existe, mas pode ser corrigido à mão
+    if version < 3:
+        # até à 1.2.1 havia um só conjunto de regras: passa a ser o de 2026
+        year = cfg.setdefault("rules", {}).setdefault(BASE_YEAR, {})
+        for k in ("indicators", "incentives"):
+            if cfg.get(k):
+                year[k] = cfg[k]
+            cfg.pop(k, None)
     cfg["config_version"] = CONFIG_VERSION
     return True
+
+
+def valid_rules(rules):
+    """Limpa as regras recebidas da interface: {'2026': {'indicators': [...], 'incentives': {...}}}."""
+    out = {}
+    for year, r in (rules or {}).items():
+        if not (isinstance(year, str) and len(year) == 4 and year.isdigit()):
+            raise ValueError("ano inválido")
+        if not isinstance(r.get("indicators"), list) or not isinstance(r.get("incentives"), dict):
+            raise ValueError("regras incompletas")
+        out[year] = {"indicators": r["indicators"], "incentives": r["incentives"]}
+    if not out:
+        raise ValueError("sem regras")
+    return out
+
+
+def write_json(path, data, indent=None):
+    """Escreve sem deixar o ficheiro a meio. Numa pasta de rede outro computador pode estar a
+    ler o ficheiro nesse instante, por isso tenta algumas vezes."""
+    tmp = f"{path}.{socket.gethostname()}-{os.getpid()}-{threading.get_ident()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=indent)
+    for attempt in range(8):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 7:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                raise
+            time.sleep(0.15 * (attempt + 1))
 
 
 _cfg_lock = threading.Lock()
@@ -186,21 +243,22 @@ def load_config():
                 with open(CONFIG_FILE, encoding="utf-8") as f:
                     stored = json.load(f)
                 stored.setdefault("config_version", 1)
-                cfg.update(stored)
-                if migrate_config(cfg):
-                    _write_config(cfg)
+                if migrate_config(stored):
+                    shutil.copyfile(CONFIG_FILE, os.path.join(DATA, "config-antes-da-1.3.json"))
+                    if not stored["rules"][BASE_YEAR].get("indicators"):
+                        stored["rules"][BASE_YEAR]["indicators"] = cfg["rules"][BASE_YEAR]["indicators"]
+                    if not stored["rules"][BASE_YEAR].get("incentives"):
+                        stored["rules"][BASE_YEAR]["incentives"] = cfg["rules"][BASE_YEAR]["incentives"]
+                    _write_config(stored)
                     log("Definições atualizadas para a versão %d" % CONFIG_VERSION)
+                cfg.update(stored)
             except Exception:
                 log("config.json inválido; a usar valores de origem\n" + traceback.format_exc())
-        LANG["value"] = cfg.get("lang") if cfg.get("lang") in ("pt", "en") else "pt"
         return cfg
 
 
 def _write_config(cfg):
-    tmp = CONFIG_FILE + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, CONFIG_FILE)
+    write_json(CONFIG_FILE, cfg, indent=1)
 
 
 def save_config(cfg):
@@ -208,8 +266,85 @@ def save_config(cfg):
         _write_config(cfg)
 
 
+# ---------------------------------------------------------------- preferências pessoais
+PREF_KEYS = ("theme", "lang", "pdf_dir", "pdf_last_dir", "saved_user", "saved_pass")
+_prefs_lock = threading.RLock()
+_prefs = {}
+
+
+def default_prefs():
+    return {
+        "theme": "auto",
+        "lang": "pt",
+        "pdf_dir": os.path.join(os.path.expanduser("~"), "Documents", "Stethoscore"),
+        "pdf_last_dir": "",
+        "saved_user": "",
+        "saved_pass": "",
+    }
+
+
+def prefs_from_shared():
+    """Até à 1.2.1 estas preferências estavam no config.json partilhado: aproveita as que
+    fazem sentido para esta pessoa. A password só passa se tiver sido guardada por ela."""
+    out = {}
+    try:
+        with open(CONFIG_FILE, encoding="utf-8") as f:
+            shared = json.load(f)
+    except (OSError, ValueError):
+        return out
+    for k in ("theme", "lang", "saved_user"):
+        if shared.get(k):
+            out[k] = shared[k]
+    for k in ("pdf_dir", "pdf_last_dir"):
+        if shared.get(k) and os.path.isdir(shared[k]):
+            out[k] = shared[k]
+    token = shared.get("saved_pass")
+    if token and unprotect(token):
+        out["saved_pass"] = token
+        cfg = load_config()
+        cfg.pop("saved_pass", None)
+        try:
+            save_config(cfg)
+        except OSError:
+            log("Não foi possível tirar a password da pasta partilhada\n" + traceback.format_exc())
+    return out
+
+
+def load_prefs():
+    with _prefs_lock:
+        if not _prefs:
+            _prefs.update(default_prefs())
+            if os.path.exists(PREFS_FILE):
+                try:
+                    with open(PREFS_FILE, encoding="utf-8") as f:
+                        stored = json.load(f)
+                    _prefs.update({k: v for k, v in stored.items() if k in PREF_KEYS})
+                except (OSError, ValueError):
+                    log("preferencias.json inválido; a usar valores de origem")
+            else:
+                _prefs.update(prefs_from_shared())
+                save_prefs()
+        LANG["value"] = _prefs["lang"] if _prefs["lang"] in ("pt", "en") else "pt"
+        return dict(_prefs)
+
+
+def save_prefs(**changes):
+    with _prefs_lock:
+        if changes:
+            load_prefs()
+            _prefs.update(changes)
+        LANG["value"] = _prefs["lang"] if _prefs["lang"] in ("pt", "en") else "pt"
+        try:
+            os.makedirs(os.path.dirname(PREFS_FILE), exist_ok=True)
+            write_json(PREFS_FILE, _prefs, indent=1)
+        except OSError:      # sem onde gravar: ficam só até fechar a app
+            log("Não foi possível guardar as preferências\n" + traceback.format_exc())
+
+
 def public_config(cfg):
-    return {k: cfg[k] for k in ("indicators", "incentives", "name_overrides", "theme", "pdf_dir", "lang")}
+    prefs = load_prefs()
+    return {"rules": cfg["rules"], "name_overrides": cfg["name_overrides"],
+            **{k: prefs[k] for k in ("theme", "lang", "pdf_dir")}}
 
 
 # ---------------------------------------------------------------- histórico
@@ -228,11 +363,7 @@ def load_run(period):
 
 
 def save_run(run):
-    p = hist_path(run["period"])
-    tmp = p + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(run, f, ensure_ascii=False)
-    os.replace(tmp, p)
+    write_json(hist_path(run["period"]), run)
 
 
 def list_runs():
@@ -240,6 +371,33 @@ def list_runs():
     for f in sorted(os.listdir(HIST), reverse=True):
         if f.endswith(".json"):
             out.append(f[:-5])
+    return out
+
+
+_hist_cache = {}
+
+
+def load_history(codes):
+    """Todos os meses guardados, só com o necessário para a evolução (valor por indicador)."""
+    codes = frozenset(codes)
+    out = []
+    for period in sorted(list_runs()):
+        try:
+            path = hist_path(period)
+            st = os.stat(path)
+            key = (st.st_mtime_ns, st.st_size, codes)
+            hit = _hist_cache.get(period)
+            if not hit or hit[0] != key:
+                run = load_run(period)
+                slim = {"period": period, "manual": run.get("manual") or {}, "doctors": [
+                    {"raw_name": d.get("raw_name"),
+                     "rows": {c: {"valor": r.get("valor"), "nome": r.get("nome")}
+                              for c, r in (d.get("rows") or {}).items() if c in codes}}
+                    for d in run.get("doctors") or []]}
+                hit = _hist_cache[period] = (key, slim)
+            out.append(hit[1])
+        except (OSError, ValueError, AttributeError):
+            log(f"Mês {period} ilegível; ignorado na evolução")
     return out
 
 
@@ -422,10 +580,7 @@ def load_r01_cache():
 
 def save_r01_cache(cache):
     try:
-        tmp = R01_CACHE_FILE + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(cache, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, R01_CACHE_FILE)
+        write_json(R01_CACHE_FILE, cache, indent=1)
     except OSError:
         log("Não foi possível guardar r01_cache.json\n" + traceback.format_exc())
 
@@ -602,9 +757,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if path == "/api/state":
             cfg = load_config()
+            prefs = load_prefs()
             return self._send(200, {
                 "config": public_config(cfg), "version": VERSION, "runs": list_runs(),
-                "saved_user": cfg.get("saved_user", ""), "has_saved_pass": bool(cfg.get("saved_pass")),
+                "saved_user": prefs["saved_user"], "has_saved_pass": bool(unprotect(prefs["saved_pass"])),
                 "data_dir": DATA, "job": JOB.snapshot(),
             })
         if path == "/api/progress":
@@ -612,6 +768,10 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/run/"):
             run = load_run(path.rsplit("/", 1)[1])
             return self._send(200, run or {})
+        if path == "/api/history":
+            rules = load_config()["rules"]
+            codes = {(i.get("codigo") or "") for r in rules.values() for i in r["indicators"]}
+            return self._send(200, {"runs": load_history(codes)})
         if path == "/api/update/check":
             force = "force=1" in (urllib.parse.urlparse(self.path).query or "")
             try:
@@ -643,11 +803,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _api_post(self, path, d):
         if path == "/api/fetch":
-            cfg = load_config()
             user = (d.get("user") or "").strip()
             pw = d.get("password") or ""
-            if not pw and d.get("use_saved") and cfg.get("saved_pass"):
-                pw = unprotect(cfg["saved_pass"])
+            if not pw and d.get("use_saved"):
+                pw = unprotect(load_prefs()["saved_pass"])
             if not user or not pw:
                 return self._send(400, {"error": M("need_login")})
             mode = "auto" if d.get("mode") == "auto" else "single"
@@ -656,12 +815,9 @@ class Handler(BaseHTTPRequestHandler):
                 period = time.strftime("%Y-%m")   # começa sempre no mês atual
             hist_path(period)  # valida
             if d.get("remember"):
-                cfg["saved_user"] = user
-                cfg["saved_pass"] = protect(pw)
+                save_prefs(saved_user=user, saved_pass=protect(pw))
             else:
-                cfg["saved_user"] = user if d.get("remember_user", True) else ""
-                cfg["saved_pass"] = ""
-            save_config(cfg)
+                save_prefs(saved_user=user if d.get("remember_user", True) else "", saved_pass="")
             if not JOB.start(user, pw, period, PORTAL_BASE, mode):
                 return self._send(409, {"error": M("busy")})
             return self._send(200, {"ok": True})
@@ -671,9 +827,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/update/apply":
             return self._apply_update()
         if path == "/api/forget":
-            cfg = load_config()
-            cfg["saved_pass"] = ""
-            save_config(cfg)
+            save_prefs(saved_pass="")
             return self._send(200, {"ok": True})
         if path == "/api/manual":
             run = load_run(d["period"])
@@ -683,10 +837,8 @@ class Handler(BaseHTTPRequestHandler):
             save_run(run)
             return self._send(200, {"ok": True})
         if path == "/api/theme":
-            cfg = load_config()
             if d.get("theme") in ("auto", "light", "dark"):
-                cfg["theme"] = d["theme"]
-                save_config(cfg)
+                save_prefs(theme=d["theme"])
             return self._send(200, {"ok": True})
         if path == "/api/open_link":
             url = SOCIAL.get(d.get("key"))
@@ -702,11 +854,8 @@ class Handler(BaseHTTPRequestHandler):
                 webbrowser.open(f"https://sdm.min-saude.pt/bi.aspx?id={bi}")
             return self._send(200, {"ok": 0 < bi < 10000})
         if path == "/api/lang":
-            cfg = load_config()
             if d.get("lang") in ("pt", "en"):
-                cfg["lang"] = d["lang"]
-                LANG["value"] = d["lang"]
-                save_config(cfg)
+                save_prefs(lang=d["lang"])
             return self._send(200, {"ok": True})
         if path == "/api/admin/login":
             cfg = load_config()
@@ -719,9 +868,12 @@ class Handler(BaseHTTPRequestHandler):
             if not self._is_admin():
                 return self._send(401, {"error": M("admin_expired")})
             cfg = load_config()
-            for k in ("indicators", "incentives", "name_overrides", "pdf_dir"):
-                if k in d:
-                    cfg[k] = d[k]
+            if "rules" in d:
+                cfg["rules"] = valid_rules(d["rules"])
+            if "name_overrides" in d:
+                cfg["name_overrides"] = d["name_overrides"]
+            if d.get("pdf_dir"):
+                save_prefs(pdf_dir=d["pdf_dir"])
             if d.get("new_password"):
                 cfg["admin_salt"] = secrets.token_hex(8)
                 cfg["admin_hash"] = hash_pw(d["new_password"], cfg["admin_salt"])
@@ -730,19 +882,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/admin/reset_indicators":
             if not self._is_admin():
                 return self._send(401, {"error": M("admin_expired")})
-            cfg = load_config()
-            cfg["indicators"] = default_config()["indicators"]
-            save_config(cfg)
-            return self._send(200, {"ok": True, "config": public_config(cfg)})
+            # só devolve os valores de origem; ficam gravados quando se carrega em Guardar
+            return self._send(200, {"ok": True, "indicators": default_indicators()})
         if path == "/api/choose_folder":
-            cfg = load_config()
-            res = choose_folder(cfg.get("pdf_dir"))
+            res = choose_folder(load_prefs()["pdf_dir"])
             if res is None:
                 return self._send(200, {"ok": False})
             return self._send(200, {"ok": True, "path": res})
         if path == "/api/pdf":
             # Um único PDF: pergunta onde guardar (Guardar como…)
-            cfg = load_config()
+            cfg = load_prefs()
             name = safe_filename(d.get("filename"))
             target = _tk_dialog("save", start_dir(cfg), name)
             if target == "":
@@ -755,14 +904,12 @@ class Handler(BaseHTTPRequestHandler):
                 html_to_pdf(d["html"], target)
             except PdfEngineError:
                 return self._send(200, {"ok": False, "engine_failed": True, "log": LOG_FILE})
-            cfg = load_config()
-            cfg["pdf_last_dir"] = os.path.dirname(target)
-            save_config(cfg)
+            save_prefs(pdf_last_dir=os.path.dirname(target))
             open_path(target)
             return self._send(200, {"ok": True, "path": target})
         if path == "/api/pdf_multi":
             # Vários PDF (um por médico): pergunta só a pasta
-            cfg = load_config()
+            cfg = load_prefs()
             files = d.get("files") or []
             if not files:
                 return self._send(400, {"error": M("nothing")})
@@ -780,13 +927,11 @@ class Handler(BaseHTTPRequestHandler):
                 except PdfEngineError:
                     return self._send(200, {"ok": False, "engine_failed": True, "log": LOG_FILE})
                 done.append(out)
-            cfg = load_config()
-            cfg["pdf_last_dir"] = folder
-            save_config(cfg)
+            save_prefs(pdf_last_dir=folder)
             open_path(folder)
             return self._send(200, {"ok": True, "path": folder, "count": len(done)})
         if path == "/api/open_pdf_dir":
-            cfg = load_config()
+            cfg = load_prefs()
             os.makedirs(cfg["pdf_dir"], exist_ok=True)
             open_path(cfg["pdf_dir"])
             return self._send(200, {"ok": True})
@@ -884,6 +1029,7 @@ def bind_server():
 
 
 def main():
+    load_prefs()
     server = bind_server()
     port = server.server_address[1]
     SERVER.update(server=server, port=port)

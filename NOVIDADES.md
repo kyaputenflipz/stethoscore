@@ -1,1 +1,3 @@
-- Corrigida a atualização automática quando o Stethoscore está numa pasta partilhada da rede: a app fecha-se, troca o ficheiro e volta a abrir sozinha.
+- **Evolução do IDE:** gráfico mês a mês da USF e de cada médico, e a lista do que subiu e desceu desde o mês anterior. Também aparece nos PDF.
+- **Regras por ano:** os limites, os pesos e os incentivos passam a ser guardados por ano. Quando criar as regras de 2027, os meses de 2026 não mudam. As definições atuais ficam como regras de 2026.
+- **Preferências de cada pessoa:** o tema, o idioma, a pasta dos PDF e a password lembrada ficam no computador de cada um, e não na pasta partilhada.
