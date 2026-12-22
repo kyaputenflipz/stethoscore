@@ -418,6 +418,7 @@ function render() {
   $("#btnPdf").disabled = !docs.length;
   $("#runInfo").textContent = S.run?.fetched_at ? T("fetched_at", S.run.fetched_at.split(" ")[0].split("-").reverse().join("/"), S.run.fetched_at.split(" ")[1]) : "";
   renderSidebar(docs);
+  renderAi();
   if (!docs.length) return renderEmpty();
   if (S.view === "overview") renderOverview(docs);
   else {
@@ -603,6 +604,11 @@ function codeHTML(code, printable) {
   if (printable) return `<a class="ind-code" href="${BI_URL}${id}">${esc(code)}</a>`;
   return `<a class="ind-code bi-link" href="#" data-bi="${id}" title="${esc(T("bi_open"))}">${esc(code)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg></a>`;
 }
+/* Balão junto ao indicador: pergunta ao Gemini (só com o Gemini ligado) */
+function askHTML(code, printable) {
+  if (printable || !aiCfg().mode) return "";
+  return `<button type="button" class="ask-ai" data-ask="${esc(code)}" title="${esc(A("ask_ind"))}" aria-label="${esc(A("ask_ind"))}">${CHAT_ICON}</button>`;
+}
 function indicatorTableHTML(d, printable) {
   let h = `<table><thead><tr><th>${T("th_indicator")}</th><th class="num">${T("th_result")}</th><th>${T("th_expected")}</th><th>${T("th_acceptable")}</th><th class="num">${T("th_score")}</th><th class="num">${T("th_weight")}</th><th class="num">${T("th_points")}</th></tr></thead><tbody>`;
   let lastDim = null;
@@ -621,7 +627,7 @@ function indicatorTableHTML(d, printable) {
     }
     const sc = it.ratio * 2;
     const unitNote = it.row?.unidade && it.source !== "manual" ? `<span class="unit-note">${esc(T("unit_note", it.row.periodo))}</span>` : "";
-    h += `<tr><td>${codeHTML(it.ind.codigo, printable)}<span class="ind-name">${esc(it.name)}</span>${it.ind.manual ? `<span class="tag-manual">${T("tag_manual")}</span>` : ""}${unitNote}</td>
+    h += `<tr><td>${codeHTML(it.ind.codigo, printable)}<span class="ind-name">${esc(it.name)}</span>${it.ind.manual ? `<span class="tag-manual">${T("tag_manual")}</span>` : ""}${askHTML(it.ind.codigo, printable)}${unitNote}</td>
       <td class="num">${res}</td><td class="range">${rangeExpected(it.ind)}</td><td class="range">${rangeAccepted(it.ind)}</td>
       <td class="num"><span class="score-bar"><i style="width:${it.ratio * 100}%"></i></span>${fmt(sc, 2)}</td>
       <td class="num">${fmt(+it.ind.peso)}</td><td class="num"><b>${fmt(it.points, 2)}</b></td></tr>`;
@@ -917,10 +923,11 @@ function openSettings() {
         <div class="dlg-actions" style="justify-content:flex-start"><button class="btn primary" type="submit">${T("enter")}</button><button class="btn" type="button" id="admCancel">${T("cancel")}</button></div>
       </form>
       <hr style="border:0;border-top:1px solid var(--border);margin:8px 0">
-      <h3>${T("appearance")}</h3>${themeOptsHTML()}${langOptsHTML()}`;
+      ${aiSettingsHTML()}
+      <h3 style="margin-top:10px">${T("appearance")}</h3>${themeOptsHTML()}${langOptsHTML()}`;
     $("#dlgSettings").showModal();
     $("#admPass").focus();
-    bindThemeOpts(); bindLangOpts();
+    bindThemeOpts(); bindLangOpts(); bindAiSettings();
     $("#admCancel").onclick = () => $("#dlgSettings").close();
     $("#admForm").onsubmit = async e => {
       e.preventDefault();
@@ -945,7 +952,7 @@ function openSettings() {
   };
   const doctorNames = (S.run?.doctors || []).map(d => d.raw_name);
   const draw = () => {
-    const tabs = ["ind", "inc", "names", "pdf", "sec"].map(k => [k, T("tabs")[k]]);
+    const tabs = ["ind", "inc", "names", "pdf", "ai", "sec"].map(k => [k, T("tabs")[k]]);
     let h = `<div style="display:flex;justify-content:space-between;align-items:center"><h2>${T("settings")}</h2><span class="muted" style="font-size:12px">${esc(T("created_by", window.IDE_VERSION, window.IDE_AUTHOR))}</span></div>
       <div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${tab === k ? "active" : ""}" data-tab="${k}">${l}</button>`).join("")}</div>`;
     if (tab === "ind") {
@@ -974,6 +981,8 @@ function openSettings() {
       h += `<label class="field"><span>${T("pdf_dir")}</span>
         <div style="display:flex;gap:8px"><input id="pdfDir" value="${esc(draft.pdf_dir)}" style="flex:1"><button class="btn" id="pickDir" type="button">${T("choose")}</button><button class="btn" id="openDir" type="button">${T("open")}</button></div></label>
         <h3 style="margin-top:8px">${T("theme")}</h3>${themeOptsHTML()}${langOptsHTML()}`;
+    } else if (tab === "ai") {
+      h += aiSettingsHTML();
     } else if (tab === "sec") {
       h += `<p class="muted" style="margin:0">${T("sec_help")}</p>
         <div class="form-grid"><label class="field"><span>${T("new_pw")}</span><input id="newPw" type="password"></label>
@@ -999,7 +1008,7 @@ function openSettings() {
       if (r.ok && r.path) { $("#pdfDir").value = r.path; } else if (!r.ok) toast(T("t_type_path"));
     });
     $("#openDir")?.addEventListener("click", () => api("/api/open_pdf_dir", {}));
-    bindThemeOpts(); bindLangOpts();
+    bindThemeOpts(); bindLangOpts(); bindAiSettings();
     $("#setCancel").onclick = () => $("#dlgSettings").close();
     $("#setSave").onclick = save;
   };
@@ -1160,6 +1169,7 @@ async function init() {
   $("#btnTheme").onclick = () => setTheme({ auto: "light", light: "dark", dark: "auto" }[S.cfg.theme || "auto"]);
   if (st.job?.running) showProgress(st.job.period, st.job.mode);
   $("#btnUpdate").onclick = openUpdate;
+  initAi();
   // código do indicador → ficha no BI-CSP (abre no browser normal)
   document.addEventListener("click", ev => {
     const a = ev.target.closest && ev.target.closest("a[data-bi]");

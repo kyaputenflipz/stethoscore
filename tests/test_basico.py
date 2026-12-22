@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "stethoscore"))
 os.environ["STETHOSCORE_DATA"] = tempfile.mkdtemp()
 os.environ["STETHOSCORE_PREFS"] = tempfile.mkdtemp()
 
+import gemini   # noqa: E402
 import portal   # noqa: E402
 import updater  # noqa: E402
 import app      # noqa: E402
@@ -52,6 +53,29 @@ def test_default_indicators():
     codes = {i["codigo"]: i for i in ind}
     assert "2020.435.01 FX" in codes and not codes["2020.435.01 FX"]["manual"]
     assert not codes["2013.275.01 FL"]["manual"]
+
+
+def test_gemini_errors():
+    bad = json.dumps({"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "API key not valid.",
+                                "details": [{"reason": "API_KEY_INVALID"}]}})
+    assert gemini._explain(400, bad).key == "ai_bad_key"
+    assert gemini._explain(429, '{"error": {"message": "quota"}}').key == "ai_quota"
+    assert gemini._explain(403, "<html>Bloqueado</html>").key == "ai_blocked"
+    assert gemini._explain(503, '{"error": {"message": "overloaded"}}').key == "ai_down"
+
+
+def test_gemini_stream():
+    sse = [b'data: {"candidates":[{"content":{"parts":[{"text":"pensar","thought":true}]}}]}\n', b"\n",
+           b'data: {"candidates":[{"content":{"parts":[{"text":"Ol\xc3\xa1"}]}}]}\n', b"\n",
+           b'data: {"candidates":[{"content":{"parts":[{"text":"!"}]},"finishReason":"STOP"}]}\n']
+    assert "".join(gemini._parts(sse)) == "Olá!"
+    assert [c["role"] for c in gemini.valid_contents([{"role": "model", "text": "x"}, {"role": "user", "text": "a"},
+                                                      {"role": "model", "text": "b"}, {"role": "user", "text": "c"}])] == ["user", "model", "user"]
+
+
+def test_messages_have_both_languages():
+    import messages
+    assert set(messages.MSG["pt"]) == set(messages.MSG["en"])
 
 
 def test_migrate_config():
@@ -113,6 +137,19 @@ def test_history():
     h = app.load_history({"c1"})
     assert h == [{"period": "2026-08", "manual": {}, "doctors": [{"raw_name": "A", "rows": {"c1": {"valor": 1.0, "nome": "n"}}}]}]
     assert app.load_history({"c1"})[0] is h[0]           # segunda leitura vem da memória
+
+
+def test_gemini_key_is_private():
+    key = "AQ.chave-de-teste_0123456789"
+    assert gemini.clean_key(f'  "{key}"\n') == key
+    assert gemini.clean_key("isto não é uma chave") == ""
+    app.save_prefs(ai_key=app.protect(key), ai_mode="api")
+    with open(app.PREFS_FILE, encoding="utf-8") as f:
+        assert key not in f.read()
+    assert app.public_ai() == {"mode": "api", "has_key": True, "kind": "smart", "promo": True}
+    assert key not in json.dumps(app.public_config(app.load_config()))
+    app.save_prefs(ai_key="")
+    assert app.public_ai()["mode"] == ""
 
 
 if __name__ == "__main__":

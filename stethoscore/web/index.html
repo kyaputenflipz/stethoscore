@@ -40,6 +40,10 @@
         <svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h6"/></svg>
         <span>PDF</span>
       </button>
+      <button class="btn hidden" id="btnAi" aria-pressed="false">
+        <svg viewBox="0 0 24 24"><path d="M4 5h16v11H11l-5 4v-4H4zM8.5 9h7M8.5 12h4"/></svg>
+        <span>Gemini</span>
+      </button>
       <button class="icon-btn" id="btnTheme" title="Tema">
         <svg viewBox="0 0 24 24" id="themeIcon"></svg>
       </button>
@@ -52,9 +56,11 @@
   <div class="layout">
     <aside class="sidebar">
       <nav id="sidebar" aria-label="Médicos"></nav>
+      <div class="ai-promo hidden" id="aiPromo"></div>
       <div class="credits">Stethoscore v<span id="verTxt"></span><br><span data-i18n="created">Criado por</span> <button class="author-link" id="authorBtn" data-i18n-title="author_title" title="Ver redes sociais">José Filipe Pinheiro</button><br><button class="author-link upd-link" id="checkUpd" data-i18n="upd_check">Procurar atualizações</button></div>
     </aside>
     <main id="main" class="main"></main>
+    <aside id="aiPanel" class="ai-panel hidden" aria-label="Gemini"></aside>
   </div>
 </div>
 
@@ -127,6 +133,11 @@
   </div>
 </dialog>
 
+<!-- Gemini (opcional) -->
+<dialog id="dlgAi" class="dialog ai-dialog">
+  <div class="dlg-body" id="aiSetupBody"></div>
+</dialog>
+
 <!-- Definições -->
 <dialog id="dlgSettings" class="dialog wide">
   <div class="dlg-body" id="settingsBody"></div>
@@ -137,6 +148,8 @@
 
 <script src="/static/i18n.js"></script>
 <script src="/static/tips.js"></script>
+<script src="/static/defs.js"></script>
+<script src="/static/ai.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>
