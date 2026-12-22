@@ -1,3 +1,3 @@
-- **Evolução do IDE:** gráfico mês a mês da USF e de cada médico, e a lista do que subiu e desceu desde o mês anterior. Também aparece nos PDF.
-- **Regras por ano:** os limites, os pesos e os incentivos passam a ser guardados por ano. Quando criar as regras de 2027, os meses de 2026 não mudam. As definições atuais ficam como regras de 2026.
-- **Preferências de cada pessoa:** o tema, o idioma, a pasta dos PDF e a password lembrada ficam no computador de cada um, e não na pasta partilhada.
+- **Perguntas ao Gemini (opcional):** pode perguntar ao assistente do Google o que significam os seus resultados, onde ganhar mais pontos, o que mudou, ou pedir os pontos para uma reunião. Há sugestões prontas e um balão junto de cada indicador.
+- **Duas formas de usar:** sem chave (grátis, a app copia a pergunta e abre o site do Gemini) ou com conversa dentro da app, usando a sua própria chave do Google (paga). Um guia explica cada passo.
+- **Privacidade:** os nomes dos médicos são trocados por "Médico A", "Médico B", etc. A chave fica só no computador de cada um. Quem não ligar o Gemini não envia nada ao Google.

@@ -105,7 +105,7 @@
       // definições
       settings: "Definições", protected: "Área protegida, para evitar alterações acidentais.", user: "Utilizador", password: "Palavra-passe",
       enter: "Entrar", appearance: "Aparência e idioma", theme: "Tema", language: "Idioma",
-      tabs: { ind: "Indicadores", inc: "Incentivos", names: "Nomes", pdf: "PDF, aparência e idioma", sec: "Segurança" },
+      tabs: { ind: "Indicadores", inc: "Incentivos", names: "Nomes", pdf: "PDF, aparência e idioma", ai: "Gemini", sec: "Segurança" },
       created_by: (v, a) => `Stethoscore v${v} · criado por ${a}`,
       ind_help: t => `Limites de cada indicador (verde = entre Mín. e Máx. esperado; amarelo = entre aceitável e esperado; vermelho = fora do aceitável). Peso total: <b>${t}</b>.`,
       th_code: "Código", th_desig: "Designação", th_dim: "Dimensão", th_minacc: "Mín. aceit.", th_minexp: "Mín. esper.", th_maxexp: "Máx. esper.", th_maxacc: "Máx. aceit.",
@@ -239,7 +239,7 @@
       upd_manual: u => `You can download the new version manually at ${u}`,
       settings: "Settings", protected: "Protected area, to avoid accidental changes.", user: "Username", password: "Password",
       enter: "Sign in", appearance: "Appearance and language", theme: "Theme", language: "Language",
-      tabs: { ind: "Indicators", inc: "Incentives", names: "Names", pdf: "PDF, appearance and language", sec: "Security" },
+      tabs: { ind: "Indicators", inc: "Incentives", names: "Names", pdf: "PDF, appearance and language", ai: "Gemini", sec: "Security" },
       created_by: (v, a) => `Stethoscore v${v} · created by ${a}`,
       ind_help: t => `Limits for each indicator (green = between expected min and max; yellow = between acceptable and expected; red = outside acceptable). Total weight: <b>${t}</b>.`,
       th_code: "Code", th_desig: "Name", th_dim: "Dimension", th_minacc: "Min. acc.", th_minexp: "Min. exp.", th_maxexp: "Max. exp.", th_maxacc: "Max. acc.",

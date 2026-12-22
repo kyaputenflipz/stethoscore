@@ -1,4 +1,4 @@
-﻿Stethoscore 1.3.0 - Índice de Desempenho por médico (MIM@UF)
+﻿Stethoscore 1.4.0 - Índice de Desempenho por médico (MIM@UF)
 =============================================================
 
 OBTER O PROGRAMA
@@ -36,10 +36,20 @@ REGRAS DE UM ANO NOVO (limites, pesos e incentivos)
   mudou (e os Incentivos, no separador ao lado) e carregue em Guardar. Os outros anos não mudam.
 - Enquanto um ano não tiver regras próprias, a app usa as do ano anterior e avisa.
 
+PERGUNTAS AO GEMINI (opcional)
+- Clique em "Experimente com o Gemini", à esquerda, ou em Definições -> Gemini. Escolha uma forma:
+  - Sem chave (grátis): escolha ou escreva a pergunta; a app copia-a com os dados e abre o site do
+    Gemini. Lá, Ctrl+V e Enter. Precisa de uma conta Google.
+  - Conversa dentro da app: precisa de uma chave do Google, uma por pessoa. As condições do Google só
+    deixam usar o serviço pago na Europa (cartão e carregamento inicial de cerca de 5 $).
+- Os nomes dos médicos são trocados por "Médico A", "Médico B", etc. Não escreva dados de utentes.
+- O Gemini pode enganar-se: confirme os números na app.
+- Se a rede do trabalho bloquear o Gemini, a app avisa. O resto do programa não depende dele.
+
 ONDE FICAM OS DADOS
 - Ao lado do .exe é criada a pasta "Stethoscore - dados" (definições da USF e meses já obtidos).
-- O tema, o idioma, a pasta dos PDF e a password lembrada ficam só no computador de cada um
-  (%LOCALAPPDATA%\Stethoscore).
+- O tema, o idioma, a pasta dos PDF, a password lembrada e a chave do Gemini ficam só no computador
+  de cada um (%LOCALAPPDATA%\Stethoscore).
   Se algo falhar a obter dados, a subpasta "diagnostico" guarda páginas do portal para análise.
 - Ao exportar PDF escolhe o que incluir (visão geral e/ou médicos, um ficheiro ou um por médico)
   e o Windows pergunta onde guardar.

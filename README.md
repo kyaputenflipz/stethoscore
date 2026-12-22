@@ -36,6 +36,7 @@ precisar de direitos de administrador.
 - **Atualizar automaticamente**: recua do mês atual até encontrar relatórios e pára quando nada mudou
 - **Regras por ano**: mudar os limites de um ano não altera os meses dos outros
 - **PDF** da USF e de cada médico
+- **Perguntas ao Google Gemini** sobre os indicadores (opcional, ver [abaixo](#perguntas-ao-gemini-opcional))
 - Português (pt-PT) e inglês, tema claro e escuro
 - **Atualiza-se sozinho** a partir das versões publicadas aqui
 
@@ -61,6 +62,21 @@ Não guarda nem trata dados de utentes. As credenciais do MIM@UF nunca fazem par
 
 Mais pormenores em [LEIA-ME.txt](LEIA-ME.txt).
 
+## Perguntas ao Gemini (opcional)
+
+<p align="center">
+  <img src="docs/gemini.png" alt="Painel Perguntar ao Gemini, com sugestões de perguntas" width="900">
+</p>
+
+Vem desligado. Cada pessoa escolhe, no seu computador, uma de duas formas:
+
+- **Sem chave**: a app copia a pergunta já com os dados e abre o site do Gemini, onde basta colar. Grátis.
+- **Conversa dentro da app**: com a chave da própria pessoa, que fica cifrada no computador dela. As
+  [condições do Google](https://ai.google.dev/gemini-api/terms) só permitem o serviço pago em programas usados na Europa.
+
+Os nomes dos médicos são trocados por "Médico A", "Médico B", etc. antes de saírem do computador. As definições dos
+indicadores vêm do [Bilhete de Identidade dos Indicadores](https://sdm.min-saude.pt).
+
 ## Como sai uma versão nova
 
 1. As alterações são propostas num *pull request*; o GitHub compila o `.exe` para teste (separador **Checks** → *Artifacts*).
@@ -76,6 +92,7 @@ Para compilar à mão num PC com Python: `build.bat`.
 |---|---|
 | `stethoscore/app.py` | Servidor local e janela (Edge em modo aplicação), definições, PDF, atualizações |
 | `stethoscore/portal.py` | Ligação ao MIM@UF (MicroStrategy) só com pedidos HTTP |
+| `stethoscore/gemini.py` | Ligação opcional ao Google Gemini, com a chave de cada pessoa |
 | `stethoscore/updater.py` | Verificação e instalação de versões novas |
 | `stethoscore/web/` | Interface |
 | `stethoscore/default_indicators.json` | Indicadores, limites e pesos de origem |
@@ -85,8 +102,8 @@ Para compilar à mão num PC com Python: `build.bat`.
 Código aberto sob a licença [MIT](LICENSE): pode ser usado, alterado e partilhado livremente,
 desde que se mantenha o aviso de autoria. Sem garantias.
 
-Projeto independente, sem ligação à SPMS, ao SNS ou à ACSS. MIM@UF e MicroStrategy pertencem aos
-respetivos titulares.
+Projeto independente, sem ligação à SPMS, ao SNS ou à ACSS. MIM@UF, MicroStrategy e
+Google Gemini pertencem aos respetivos titulares.
 
 <p align="center">
   <img src="docs/icone.png" alt="" width="48"><br>

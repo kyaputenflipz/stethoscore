@@ -24,6 +24,7 @@ import urllib.parse
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import gemini
 import portal
 import updater
 from messages import LANG, M
@@ -36,7 +37,12 @@ SOCIAL = {
     "instagram": "https://www.instagram.com/kyaputenflipz/",
     "linkedin": "https://www.linkedin.com/in/josefilipepinheiro/",
 }
-VERSION = "1.3.0"
+AI_LINKS = {
+    "gemini": "https://gemini.google.com/app",
+    "ai_key": "https://aistudio.google.com/apikey",
+    "ai_terms": "https://ai.google.dev/gemini-api/terms",
+}
+VERSION = "1.4.0"
 GITHUB_REPO = "kyaputenflipz/stethoscore"   # de onde vêm as atualizações
 CONFIG_VERSION = 3
 BASE_YEAR = "2026"          # ano a que se referem os indicadores de origem
@@ -267,7 +273,8 @@ def save_config(cfg):
 
 
 # ---------------------------------------------------------------- preferências pessoais
-PREF_KEYS = ("theme", "lang", "pdf_dir", "pdf_last_dir", "saved_user", "saved_pass")
+PREF_KEYS = ("theme", "lang", "pdf_dir", "pdf_last_dir", "saved_user", "saved_pass",
+             "ai_mode", "ai_key", "ai_kind", "ai_promo")
 _prefs_lock = threading.RLock()
 _prefs = {}
 
@@ -280,6 +287,11 @@ def default_prefs():
         "pdf_last_dir": "",
         "saved_user": "",
         "saved_pass": "",
+        # Gemini (opcional): "" desligado, "web" copiar e abrir o site, "api" conversa na app
+        "ai_mode": "",
+        "ai_key": "",
+        "ai_kind": "smart",
+        "ai_promo": True,
     }
 
 
@@ -341,10 +353,19 @@ def save_prefs(**changes):
             log("Não foi possível guardar as preferências\n" + traceback.format_exc())
 
 
+def public_ai():
+    """Estado do Gemini para a interface. A chave nunca sai daqui."""
+    p = load_prefs()
+    has = bool(unprotect(p["ai_key"]))
+    mode = p["ai_mode"] if p["ai_mode"] in ("web", "api") else ""
+    return {"mode": "" if mode == "api" and not has else mode, "has_key": has,
+            "kind": p["ai_kind"] if p["ai_kind"] in gemini.MODELS else "smart", "promo": bool(p["ai_promo"])}
+
+
 def public_config(cfg):
     prefs = load_prefs()
     return {"rules": cfg["rules"], "name_overrides": cfg["name_overrides"],
-            **{k: prefs[k] for k in ("theme", "lang", "pdf_dir")}}
+            **{k: prefs[k] for k in ("theme", "lang", "pdf_dir")}, "ai": public_ai()}
 
 
 # ---------------------------------------------------------------- histórico
@@ -798,6 +819,58 @@ class Handler(BaseHTTPRequestHandler):
             log("POST " + path + "\n" + traceback.format_exc())
             return self._send(500, {"error": str(e)})
 
+    # --- Gemini (opcional)
+    def _ai_setup(self, d):
+        ch = {}
+        if "key" in d:
+            key = gemini.clean_key(d["key"])
+            if not key:
+                return self._send(400, {"error": M("ai_key_shape")})
+            try:
+                gemini.test(key, load_prefs()["ai_kind"])
+            except gemini.GeminiError as e:
+                log(f"Gemini: teste da chave falhou: {e.key} {e.detail.replace(key, '***')}")
+                return self._send(400, {"error": M(e.key)})
+            ch["ai_key"] = protect(key)
+        if d.get("forget"):
+            ch["ai_key"] = ""
+        if d.get("mode") in ("", "web", "api"):
+            ch["ai_mode"] = d["mode"]
+        if d.get("kind") in gemini.MODELS:
+            ch["ai_kind"] = d["kind"]
+        if isinstance(d.get("promo"), bool):
+            ch["ai_promo"] = d["promo"]
+        if ch:
+            save_prefs(**ch)
+        return self._send(200, {"ok": True, "ai": public_ai()})
+
+    def _ai_chat(self, d):
+        """Responde aos pedaços: uma linha JSON por pedaço ({"t"}), e no fim {"done"} ou {"error"}."""
+        prefs = load_prefs()
+        key, contents = unprotect(prefs["ai_key"]), gemini.valid_contents(d.get("contents"))
+        if not key or not contents:
+            return self._send(400, {"error": M("ai_bad_key" if not key else "ai_empty")})
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+
+        def line(obj):
+            self.wfile.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
+            self.wfile.flush()
+        try:
+            try:
+                for text in gemini.stream(key, public_ai()["kind"], str(d.get("system") or ""), contents):
+                    line({"t": text})
+                line({"done": True})
+            except gemini.GeminiError as e:
+                log(f"Gemini: {e.key} {e.detail.replace(key, '***')}")
+                line({"error": M(e.key), "key": e.key})
+        except OSError:      # a pessoa parou a resposta ou fechou a janela
+            pass
+        self.close_connection = True
+
     def _apply_update(self):
         return _apply_update_impl(self)
 
@@ -841,10 +914,14 @@ class Handler(BaseHTTPRequestHandler):
                 save_prefs(theme=d["theme"])
             return self._send(200, {"ok": True})
         if path == "/api/open_link":
-            url = SOCIAL.get(d.get("key"))
+            url = SOCIAL.get(d.get("key")) or AI_LINKS.get(d.get("key"))
             if url:
                 webbrowser.open(url)
             return self._send(200, {"ok": bool(url)})
+        if path == "/api/ai/setup":
+            return self._ai_setup(d)
+        if path == "/api/ai/chat":
+            return self._ai_chat(d)
         if path == "/api/open_bi":
             try:
                 bi = int(d.get("id"))
