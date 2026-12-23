@@ -168,20 +168,28 @@ function deltaHTML(x, dec = 1) {
   return `<span class="delta ${r > 0 ? "pos" : "neg"}">${r > 0 ? "▲ +" : "▼ −"}${fmt(Math.abs(r), dec)}</span>`;
 }
 /* series: [{ name, cls, vals: [número|null], label }] — um valor por mês de runs */
-function trendSVG(runs, series, { W = 860, H = 250, right = 130 } = {}) {
-  const left = 34, top = 16, bottom = 28;
+/* scale/bands/dec: escala própria e faixas de limites, para o gráfico de um indicador (history.js) */
+function trendSVG(runs, series, { W = 860, H = 250, right = 130, left = 34, scale = null, bands = null, dec = 1, tickDec = 0, aria = T("tr_aria") } = {}) {
+  const top = 16, bottom = 28;
   const i0 = monthIdx(runs[0].period), i1 = monthIdx(runs.at(-1).period);
   const x = p => left + (W - left - right) * (i1 === i0 ? 0.5 : (monthIdx(p) - i0) / (i1 - i0));
   const all = series.flatMap(s => s.vals).filter(v => v !== null);
   let lo = Math.floor((Math.min(...all) - 1) / 5) * 5, hi = Math.ceil((Math.max(...all) + 1) / 5) * 5;
   while (hi - lo < 15) { if (hi < 100) hi += 5; else lo -= 5; }
   lo = Math.max(0, lo); hi = Math.min(100, Math.max(hi, lo + 15));
+  if (scale) ({ lo, hi } = scale);
   const y = v => top + (H - top - bottom) * (hi - v) / (hi - lo);
-  const step = hi - lo <= 25 ? 5 : hi - lo <= 50 ? 10 : 20;
+  const step = scale ? scale.step : hi - lo <= 25 ? 5 : hi - lo <= 50 ? 10 : 20;
   let g = "";
-  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step)
-    g += `<g class="grid"><line x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}"/></g><g class="axis"><text x="${left - 8}" y="${y(v) + 4}" text-anchor="end">${v}</text></g>`;
-  [50, 90].filter(v => v > lo && v < hi).forEach(v => { g += `<line class="ref" x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}"/>`; });
+  if (bands) runs.forEach((r, i) => {
+    const b = bands[i]; if (!b) return;
+    const xa = i ? (x(r.period) + x(runs[i - 1].period)) / 2 : left, xb = i < runs.length - 1 ? (x(r.period) + x(runs[i + 1].period)) / 2 : W - right;
+    const rect = (from, to, cls) => { const a = Math.max(lo, from), z = Math.min(hi, to); if (z > a) g += `<rect class="${cls}" x="${xa.toFixed(1)}" width="${(xb - xa + 0.3).toFixed(1)}" y="${y(z).toFixed(1)}" height="${(y(a) - y(z)).toFixed(1)}"/>`; };
+    rect(b[0], b[1], "band-y"); rect(b[2], b[3], "band-y"); rect(b[1], b[2], "band-g");
+  });
+  for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step)
+    g += `<g class="grid"><line x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}"/></g><g class="axis"><text x="${left - 8}" y="${y(v) + 4}" text-anchor="end">${scale ? fmt(v, tickDec) : v}</text></g>`;
+  if (!scale) [50, 90].filter(v => v > lo && v < hi).forEach(v => { g += `<line class="ref" x1="${left}" x2="${W - right}" y1="${y(v)}" y2="${y(v)}"/>`; });
   const every = Math.ceil(runs.length * 46 / (W - left - right));
   runs.forEach((r, i) => {
     if ((runs.length - 1 - i) % every === 0) g += `<g class="axis"><text x="${x(r.period)}" y="${H - 8}" text-anchor="middle">${monthShort(r.period)}</text></g>`;
@@ -201,7 +209,7 @@ function trendSVG(runs, series, { W = 860, H = 250, right = 130 } = {}) {
       last = { py, v, i };
     });
     g += `<g class="tl ${s.cls}"><path d="${path}"/>${dots}</g>`;
-    if (s.label && last) ends.push({ py: last.py, x: x(runs[last.i].period), text: `${s.label} ${fmt(last.v, 1)}`, cls: s.cls });
+    if (s.label && last) ends.push({ py: last.py, x: x(runs[last.i].period), text: `${s.label} ${fmt(last.v, dec)}`, cls: s.cls });
   });
   // etiquetas no fim das linhas, sem se sobreporem
   ends.sort((a, b) => a.py - b.py);
@@ -210,7 +218,7 @@ function trendSVG(runs, series, { W = 860, H = 250, right = 130 } = {}) {
   if (over > 0) ends.forEach(e => { e.py -= over; });
   ends.forEach(e => { g += `<text class="end ${e.cls}" x="${e.x + 10}" y="${e.py + 4}">${esc(e.text)}</text>`; });
   g += `<line class="cross hidden" y1="${top}" y2="${H - bottom}"/>`;
-  return { svg: `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(T("tr_aria"))}">${g}</svg>`, W, xs: runs.map(r => x(r.period)) };
+  return { svg: `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">${g}</svg>`, W, xs: runs.map(r => x(r.period)) };
 }
 function overviewTrend(runs, size) {
   const names = new Map();
@@ -242,24 +250,25 @@ function changesSince(d, runs) {
   return { prev: prev.period, ide: d.ide - old.ide, rules: prev.rules.year !== runs.at(-1).rules.year ? [prev.rules.year, runs.at(-1).rules.year] : null,
            up: list.filter(c => c.diff > 0).sort((a, b) => b.diff - a.diff), down: list.filter(c => c.diff < 0).sort((a, b) => a.diff - b.diff) };
 }
-function changesHTML(ch) {
+function changesHTML(ch, printable) {
   const v = x => x === null ? T("no_value") : fmt(x, Math.abs(x) >= 100 ? 0 : Math.abs(x) >= 10 ? 1 : 2);
-  const row = c => `<li><span class="nm">${esc(c.it.name)}<small>${v(c.from)} → ${v(c.it.value)}</small></span>${deltaHTML(c.diff, 2)}</li>`;
+  const row = c => `<li><span class="nm">${nameBtn(c.it.ind.codigo, c.it.name, printable)}<small>${v(c.from)} → ${v(c.it.value)}</small></span>${deltaHTML(c.diff, 2)}</li>`;
   const block = (title, list) => !list.length ? "" : `<h4>${title}</h4><ul class="ch-list">${list.slice(0, 4).map(row).join("")}</ul>${list.length > 4 ? `<p class="muted ch-more">${T("ch_more", list.length - 4)}</p>` : ""}`;
   return `<div class="ch-head">${T("ch_title", esc(periodLabel(ch.prev)))} ${deltaHTML(ch.ide)}</div>
     ${ch.rules ? `<p class="muted ch-more">${T("ch_rules", ...ch.rules)}</p>` : ""}
     ${ch.up.length || ch.down.length ? block(T("ch_up"), ch.up) + block(T("ch_down"), ch.down) : `<p class="muted ch-more">${T("ch_none")}</p>`}`;
 }
-function doctorTrendCard(d, runs) {
+function doctorTrendCard(d, runs, printable) {
   if (runs.length < 2) return `<div class="card card-pad trend-card"><h3>${T("tr_title")}</h3><p class="muted" style="margin:6px 0 0">${T("tr_need")}</p></div>`;
   const ch = changesSince(d, runs);
   return `<div class="card card-pad trend-card"><h3>${T("tr_title")}</h3>
     <div class="trend-split"><div class="chart" data-trend="doc">${doctorTrend(d, runs).svg}</div>
-    <div class="changes">${ch ? changesHTML(ch) : `<p class="muted ch-more">${T("tr_new")}</p>`}</div></div></div>`;
+    <div class="changes">${ch ? changesHTML(ch, printable) : `<p class="muted ch-more">${T("tr_new")}</p>`}</div></div></div>`;
 }
 /* Ao passar o rato: linha vertical no mês e valores desse mês */
-function bindTrendTips(el, chart, runs, rows) {
+function bindTrendTips(el, chart, runs, rows, dec = 1) {
   const svg = $("svg", el), cross = $(".cross", el), tip = $("#tip");
+  el.closest("dialog")?.append(tip);     // dentro de uma janela, a etiqueta tem de lá estar para se ver
   svg.addEventListener("mousemove", e => {
     const b = svg.getBoundingClientRect();
     const px = (e.clientX - b.left) * chart.W / b.width;
@@ -267,7 +276,7 @@ function bindTrendTips(el, chart, runs, rows) {
     chart.xs.forEach((x, k) => { if (Math.abs(x - px) < Math.abs(chart.xs[i] - px)) i = k; });
     cross.setAttribute("x1", chart.xs[i]); cross.setAttribute("x2", chart.xs[i]); cross.classList.remove("hidden");
     tip.innerHTML = `<b>${esc(periodLabel(runs[i].period))}</b>${rows(runs[i]).map(([n, v, strong]) =>
-      `<div class="r${strong ? " strong" : ""}"><span>${esc(n)}</span><span>${v === null ? "—" : fmt(v, 1)}</span></div>`).join("")}`;
+      `<div class="r${strong ? " strong" : ""}"><span>${esc(n)}</span><span>${v === null ? "—" : fmt(v, dec)}</span></div>`).join("")}`;
     tip.classList.remove("hidden");
     tip.style.left = Math.min(window.innerWidth - tip.offsetWidth - 12, e.clientX + 14) + "px";
     tip.style.top = Math.min(window.innerHeight - tip.offsetHeight - 12, e.clientY + 14) + "px";
@@ -547,7 +556,7 @@ function renderOverview(docs) {
   S.rules.indicators.forEach((ind, k) => {
     if (ind.dimensao !== lastDim) { lastDim = ind.dimensao; h += `<tr class="dim-row"><td colspan="${byIde.length + 4}">${esc(window.I18N.dim(ind.dimensao))}</td></tr>`; }
     const nm = byIde[0].items[k].name;
-    h += `<tr><td>${codeHTML(ind.codigo, false)}<span class="ind-name">${esc(nm)}</span>${ind.manual ? `<span class="tag-manual">${T("tag_manual")}</span>` : ""}</td>
+    h += `<tr><td>${codeHTML(ind.codigo, false)}${nameBtn(ind.codigo, nm, false)}${ind.manual ? `<span class="tag-manual">${T("tag_manual")}</span>` : ""}</td>
       <td class="num">${fmt(+ind.peso)}</td><td class="range">${rangeExpected(ind)}</td>
       ${byIde.map(d => { const it = d.items[k]; return `<td class="cell ${it.status}">${it.value === null ? "—" : fmt(it.value, it.value >= 100 ? 0 : it.value >= 10 ? 1 : 2)}</td>`; }).join("")}
       <td class="cell none">${fmt(docs[0].medians[ind.codigo], 1)}</td></tr>`;
@@ -627,7 +636,7 @@ function indicatorTableHTML(d, printable) {
     }
     const sc = it.ratio * 2;
     const unitNote = it.row?.unidade && it.source !== "manual" ? `<span class="unit-note">${esc(T("unit_note", it.row.periodo))}</span>` : "";
-    h += `<tr><td>${codeHTML(it.ind.codigo, printable)}<span class="ind-name">${esc(it.name)}</span>${it.ind.manual ? `<span class="tag-manual">${T("tag_manual")}</span>` : ""}${askHTML(it.ind.codigo, printable)}${unitNote}</td>
+    h += `<tr><td>${codeHTML(it.ind.codigo, printable)}${nameBtn(it.ind.codigo, it.name, printable)}${it.ind.manual ? `<span class="tag-manual">${T("tag_manual")}</span>` : ""}${askHTML(it.ind.codigo, printable)}${unitNote}</td>
       <td class="num">${res}</td><td class="range">${rangeExpected(it.ind)}</td><td class="range">${rangeAccepted(it.ind)}</td>
       <td class="num"><span class="score-bar"><i style="width:${it.ratio * 100}%"></i></span>${fmt(sc, 2)}</td>
       <td class="num">${fmt(+it.ind.peso)}</td><td class="num"><b>${fmt(it.points, 2)}</b></td></tr>`;
@@ -714,7 +723,7 @@ async function buildPdfHtml(list, includeCover) {
       <div class="page-head"><div><h1>${esc(d.name)}</h1><div class="sub">${T("pdf_doc_sub", esc(periodLabel(S.period)), d.rank, d.n, stamp)}</div></div></div>
       ${S.rules.own ? "" : `<p class="muted">${T("rules_note", S.period.slice(0, 4), S.rules.year)}</p>`}
       ${doctorHeroHTML(d)}
-      ${runs.length > 1 ? doctorTrendCard(d, runs) : ""}
+      ${runs.length > 1 ? doctorTrendCard(d, runs, true) : ""}
       <div class="card card-pad" style="margin-top:12px"><h3>${T("analysis_title")}</h3>${analysisHTML(d).html}</div>
       <div class="card pb-soft" style="margin-top:12px">${indicatorTableHTML(d, true)}</div></section>`;
   });
@@ -1170,6 +1179,7 @@ async function init() {
   if (st.job?.running) showProgress(st.job.period, st.job.mode);
   $("#btnUpdate").onclick = openUpdate;
   initAi();
+  initHistory();
   // código do indicador → ficha no BI-CSP (abre no browser normal)
   document.addEventListener("click", ev => {
     const a = ev.target.closest && ev.target.closest("a[data-bi]");

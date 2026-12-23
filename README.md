@@ -30,7 +30,7 @@ precisar de direitos de administrador.
 
 - **Cores por indicador**: esperado, aceitável ou fora do aceitável
 - **Visão geral da USF**: IDE médio, gráfico por médico e mapa de todos os indicadores
-- **Evolução mês a mês** da USF e de cada médico, com o que subiu e desceu
+- **Evolução mês a mês** da USF, de cada médico e de cada indicador, com o que subiu e desceu
 - **Análise de cada médico**: pontos fortes, prioridades e o que fazer para melhorar
 - **Incentivos estimados** a partir do IDE médio da USF
 - **Atualizar automaticamente**: recua do mês atual até encontrar relatórios e pára quando nada mudou
