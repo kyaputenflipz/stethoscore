@@ -135,7 +135,7 @@ def test_history():
     row = {"valor": 1.0, "nome": "n", "num": 1, "den": 2}
     app.save_run({"period": "2026-08", "doctors": [{"raw_name": "A", "rows": {"c1": row, "c2": row}}]})
     h = app.load_history({"c1"})
-    assert h == [{"period": "2026-08", "manual": {}, "doctors": [{"raw_name": "A", "rows": {"c1": {"valor": 1.0, "nome": "n"}}}]}]
+    assert h == [{"period": "2026-08", "manual": {}, "doctors": [{"raw_name": "A", "rows": {"c1": {"valor": 1.0, "nome": "n", "num": 1, "den": 2}}}]}]
     assert app.load_history({"c1"})[0] is h[0]           # segunda leitura vem da memória
 
 

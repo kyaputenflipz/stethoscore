@@ -1,4 +1,4 @@
-﻿Stethoscore 1.4.0 - Índice de Desempenho por médico (MIM@UF)
+﻿Stethoscore 1.5.0 - Índice de Desempenho por médico (MIM@UF)
 =============================================================
 
 OBTER O PROGRAMA
@@ -30,6 +30,8 @@ USAR NO COMPUTADOR DO TRABALHO
 EVOLUÇÃO
 - Com dois ou mais meses guardados aparece "Evolução do IDE" na visão geral e em cada médico,
   com o que subiu e desceu desde o mês anterior.
+- Para ver a evolução de um indicador, clique no nome dele (na tabela do médico ou no mapa da
+  visão geral). O número por cima do nome abre o Bilhete de Identidade do indicador.
 
 REGRAS DE UM ANO NOVO (limites, pesos e incentivos)
 - Definições -> Indicadores -> Regras do ano: escolha o ano, "Criar regras de AAAA", altere o que

@@ -42,7 +42,7 @@ AI_LINKS = {
     "ai_key": "https://aistudio.google.com/apikey",
     "ai_terms": "https://ai.google.dev/gemini-api/terms",
 }
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 GITHUB_REPO = "kyaputenflipz/stethoscore"   # de onde vêm as atualizações
 CONFIG_VERSION = 3
 BASE_YEAR = "2026"          # ano a que se referem os indicadores de origem
@@ -412,7 +412,7 @@ def load_history(codes):
                 run = load_run(period)
                 slim = {"period": period, "manual": run.get("manual") or {}, "doctors": [
                     {"raw_name": d.get("raw_name"),
-                     "rows": {c: {"valor": r.get("valor"), "nome": r.get("nome")}
+                     "rows": {c: {k: r.get(k) for k in ("valor", "nome", "num", "den", "unidade", "periodo") if r.get(k) is not None or k == "valor"}
                               for c, r in (d.get("rows") or {}).items() if c in codes}}
                     for d in run.get("doctors") or []]}
                 hit = _hist_cache[period] = (key, slim)

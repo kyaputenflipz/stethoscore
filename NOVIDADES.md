@@ -1,3 +1,3 @@
-- **Perguntas ao Gemini (opcional):** pode perguntar ao assistente do Google o que significam os seus resultados, onde ganhar mais pontos, o que mudou, ou pedir os pontos para uma reunião. Há sugestões prontas e um balão junto de cada indicador.
-- **Duas formas de usar:** sem chave (grátis, a app copia a pergunta e abre o site do Gemini) ou com conversa dentro da app, usando a sua própria chave do Google (paga). Um guia explica cada passo.
-- **Privacidade:** os nomes dos médicos são trocados por "Médico A", "Médico B", etc. A chave fica só no computador de cada um. Quem não ligar o Gemini não envia nada ao Google.
+- **Evolução de cada indicador:** clique no nome de um indicador para ver como o valor mudou, mês a mês, com as faixas do esperado e do aceitável.
+- **Por médico ou todos:** na mesma janela escolha um médico, para o comparar com a mediana, ou "Todos". Por baixo há uma tabela com o resultado e os pontos de cada mês.
+- Funciona com os meses que já tem guardados. O número do indicador (por cima do nome) continua a abrir o Bilhete de Identidade.

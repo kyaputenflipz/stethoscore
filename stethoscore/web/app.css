@@ -394,3 +394,15 @@ kbd { font: inherit; font-size: 12px; font-weight: 600; padding: 1px 6px; border
 @media (max-width: 1250px) { .ai-panel { position: absolute; right: 0; top: 0; bottom: 0; box-shadow: var(--shadow-lg); z-index: 5; } }
 @media (max-width: 620px) { .ai-opts { grid-template-columns: 1fr; } }
 @media (max-width: 1560px) { .ai-open .doc-hero { grid-template-columns: auto 1fr; } .ai-open .incent { grid-column: 1 / -1; } .ai-open .trend-split { grid-template-columns: 1fr; } }
+
+/* 1.5.0: evolução de um indicador */
+.ind-open { font: inherit; font-weight: 500; color: inherit; text-align: left; padding: 0; border: 0; background: none; cursor: pointer; text-decoration: underline dotted var(--faint); text-underline-offset: 3px; }
+.ind-open:hover { color: var(--accent); text-decoration: underline solid var(--accent); }
+.hist-dialog { width: min(940px, 95vw); }
+.hist-dialog p { margin: 0; }
+.ih-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; } .ih-head h2 { margin-top: 2px; }
+.hist-dialog .hl-row { margin-top: 0; }
+#histBody { outline: none; } .chart .band-g, .chart .band-y { shape-rendering: crispEdges; } .chart .band-g { fill: var(--good-bg); } .chart .band-y { fill: var(--warn-bg); }
+.ih-legend { justify-content: flex-start; } .ih-sum { font-size: 14px; }
+.ih-table { max-height: 300px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.ih-note { font-size: 12px; }
